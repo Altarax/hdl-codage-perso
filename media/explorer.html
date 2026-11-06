@@ -1,0 +1,99 @@
+<!DOCTYPE html>
+<html lang="fr">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src {{cspSource}}; script-src 'nonce-{{nonce}}';">
+  <link rel="stylesheet" href="{{styleUri}}">
+  <title>Explorateur VHDL</title>
+</head>
+<body>
+  <header class="toolbar">
+    <div class="file-context">
+      <span class="brand" aria-hidden="true">V</span>
+      <div class="file-names"><strong id="file" class="filename">Explorateur VHDL</strong><span id="file-path" class="file-path">Ouvre un fichier VHDL</span></div>
+      <select id="architecture" aria-label="Architecture à explorer" title="Architecture à explorer"></select>
+      <span id="status" class="status-pill" role="status" aria-live="polite"></span>
+    </div>
+    <div class="header-actions">
+      <button id="refresh" class="icon-button" aria-label="Actualiser le fichier et ses connexions" title="Actualiser le fichier et ses connexions"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M20 7V3m0 4h-4M20 7a9 9 0 1 0 1 9"/></svg></button>
+      <details class="menu analysis-options" id="analysis-options"><summary aria-label="Options" title="Options"><span aria-hidden="true">···</span></summary><div class="menu-body options-body">
+        <label><input id="project-generated" type="checkbox"> Inclure les fichiers générés</label>
+        <button id="project-search" class="text-button">Actualiser les connexions</button>
+      </div></details>
+    </div>
+  </header>
+  <div class="navigation">
+    <nav id="view-tabs" class="view-tabs" aria-label="Vues du fichier VHDL">
+      <button id="tab-connections" data-tab="connections" aria-controls="panel-connections" aria-pressed="true">Connexions</button>
+      <button id="tab-fsm" data-tab="fsm" aria-controls="panel-fsm" aria-pressed="false">FSM</button>
+      <button id="tab-hierarchy" data-tab="hierarchy" aria-controls="panel-hierarchy" aria-pressed="false">Hiérarchie</button>
+      <button id="tab-signals" data-tab="signals" aria-controls="panel-signals" aria-pressed="false">Ports et signaux</button>
+    </nav>
+    <details id="view-menu" class="menu view-menu"><summary>Vues</summary><div class="menu-body">
+      <fieldset class="view-options"><legend>Vues disponibles</legend>
+        <label><input type="checkbox" data-view="connections" aria-label="Connexions" checked> Connexions</label>
+        <label><input type="checkbox" data-view="fsm" aria-label="FSM" checked> FSM</label>
+        <label><input type="checkbox" data-view="hierarchy" aria-label="Hiérarchie"> Hiérarchie</label>
+        <label><input type="checkbox" data-view="signals" aria-label="Ports et signaux" checked> Ports et signaux</label>
+      </fieldset>
+      <fieldset class="layout-options"><legend>Disposition</legend>
+        <label><input type="radio" name="layout" value="single" aria-label="Une vue à la fois"> Une vue à la fois</label>
+        <label title="Les vues sont disposées côte à côte quand le panneau est assez large."><input type="radio" name="layout" value="split" aria-label="Vues côte à côte" checked> Vues côte à côte</label>
+      </fieldset>
+    </div></details>
+  </div>
+  <div id="error" class="error" role="alert" hidden></div>
+  <div id="empty" class="empty-page" hidden><strong id="empty-title">Ouvre un fichier VHDL.</strong><p id="empty-text">Retrouve la source d’un port et les états de ton circuit.</p><button id="open-file">Ouvrir un fichier VHDL</button> <button id="demo" class="secondary">Voir un exemple</button></div>
+  <div id="context-bar" class="context-bar" hidden>
+    <div id="folder-scope-bar" hidden>
+      <details id="project-folders" class="menu folder-scope">
+        <summary>Dossiers du projet <span id="folder-count" class="folder-count"></span></summary>
+        <div class="menu-body folder-menu">
+          <div id="folder-actions" class="folder-actions" hidden><button id="folders-all" class="text-button">Tout cocher</button><button id="folders-none" class="text-button">Tout décocher</button></div>
+          <div id="folder-list" class="folder-list" role="group" aria-label="Dossiers inclus dans la recherche"></div>
+          <p id="folder-status" class="folder-status" role="status">Détection des dossiers…</p>
+        </div>
+      </details>
+    </div>
+    <div class="project-controls" hidden><span id="project-status" role="status" aria-live="polite"></span><button id="project-cancel" class="text-button" hidden>Arrêter</button></div>
+  </div>
+  <main class="panels" id="panels" aria-label="Vues du circuit">
+    <div id="panel-resizer" class="panel-resizer" role="separator" aria-label="Largeur des vues" aria-orientation="vertical" aria-valuemin="25" aria-valuemax="75" aria-valuenow="50" tabindex="0" hidden></div>
+    <section id="panel-connections" class="panel graph-panel" data-panel="connections" aria-labelledby="connections-title">
+      <div class="panel-heading"><h1 id="connections-title">Origine du signal</h1><button id="connection-expand" class="text-button expand" title="Afficher cette vue seule">Agrandir</button></div>
+      <div class="selection-row"><select id="signal" class="main-selector" aria-label="Port ou signal à explorer"></select></div>
+      <div class="path-choice" id="path-choice" hidden><label for="origin-path">Origine possible</label><select id="origin-path" aria-label="Choisir un trajet depuis une origine possible"></select></div>
+      <div class="graph-shell">
+        <div class="graph-canvas" id="connection-graph" tabindex="0" aria-label="Trajet de la source au port ; Ctrl et molette pour zoomer" title="Molette : défiler la page · Ctrl + molette : zoom · glisser : déplacer · clic : ouvrir le code"></div>
+        <div class="graph-tools" data-tools="connections"><span id="connection-summary" class="graph-summary"></span><div class="zoom-tools"><button data-zoom="focus" title="Recentrer sur le port sélectionné">Port</button><button data-zoom="out" aria-label="Dézoomer les connexions">−</button><button data-zoom="reset" class="zoom-label" aria-label="Zoom des connexions à 100 %">100 %</button><button data-zoom="in" aria-label="Zoomer les connexions">+</button><button data-zoom="fit" title="Ajuster le trajet à la zone visible">Cadrer</button></div></div>
+      </div>
+      <div class="detail-sections">
+        <details id="project-path-details" class="path-disclosure"><summary>Chemin dans le projet</summary><div id="project-trace"></div></details>
+        <details id="code-details"><summary>Raccordements et références</summary>
+          <details id="connection-details"><summary>Raccordements du trajet</summary><div id="connection-list" class="detail-list"></div></details>
+          <details id="reference-details"><summary>Références dans le code</summary><div id="reference-list" class="detail-list"></div></details>
+        </details>
+      </div>
+    </section>
+    <section id="panel-fsm" class="panel graph-panel" data-panel="fsm" aria-labelledby="fsm-title" hidden>
+      <div class="panel-heading"><h1 id="fsm-title">Machine d’état</h1><span class="count" id="fsm-count" hidden></span><button id="fsm-expand" class="text-button expand" title="Afficher cette vue seule">Agrandir</button></div>
+      <div class="selection-row"><select id="machine" class="main-selector" aria-label="Machine d’état à explorer"></select><span id="fsm-summary" class="selection-meta"></span></div>
+      <p id="fsm-warning" class="route-warning" hidden></p>
+      <div id="fsm-selection" class="fsm-selection" hidden aria-live="polite"><strong id="fsm-state-name"></strong><span id="fsm-state-summary" class="selection-meta"></span><button id="fsm-state-open" class="link">Ouvrir le code</button><button id="fsm-clear" class="text-button">Tout voir</button><div id="fsm-conditions" class="fsm-conditions" hidden aria-label="Conditions de la transition sélectionnée"></div></div>
+      <div class="graph-shell">
+        <div class="graph-canvas" id="fsm-graph" tabindex="0" aria-label="États et transitions ; sélectionner un état pour examiner ses transitions" title="Molette : défiler la page · Ctrl + molette : zoom · glisser : déplacer · sélection d’un état : transitions liées"></div>
+        <div class="graph-tools" data-tools="fsm"><div class="zoom-tools"><button data-zoom="out" aria-label="Dézoomer la FSM">−</button><button data-zoom="reset" class="zoom-label" aria-label="Zoom de la FSM à 100 %">100 %</button><button data-zoom="in" aria-label="Zoomer la FSM">+</button><button data-zoom="fit" title="Ajuster la FSM à la zone visible">Cadrer</button></div></div>
+      </div>
+      <details id="transition-details"><summary>Transitions et conditions</summary><div class="table-wrap"><table><thead><tr><th>Lien</th><th>De</th><th>Vers</th><th>Condition</th><th>Code</th></tr></thead><tbody id="transitions"></tbody></table></div></details>
+    </section>
+    <section id="panel-hierarchy" class="panel" data-panel="hierarchy" aria-labelledby="hierarchy-title" hidden><div class="panel-heading"><h1 id="hierarchy-title">Hiérarchie</h1><span class="count" id="instance-count"></span></div><div id="hierarchy" class="hierarchy"></div></section>
+    <section id="panel-signals" class="panel" data-panel="signals" aria-labelledby="signals-title" hidden>
+      <div class="panel-heading"><h1 id="signals-title">Ports et signaux</h1><span class="count" id="symbol-count"></span><input id="symbol-filter" type="search" aria-label="Filtrer les ports et signaux" placeholder="Rechercher un nom ou un type…"></div>
+      <div class="table-wrap"><table><thead><tr><th>Nom</th><th>Nature</th><th>Sens</th><th>Type</th><th>Code</th></tr></thead><tbody id="symbols"></tbody></table></div>
+    </section>
+  </main>
+  <script nonce="{{nonce}}" src="{{fsmLayoutUri}}"></script>
+  <script nonce="{{nonce}}" src="{{scriptUri}}"></script>
+</body>
+</html>

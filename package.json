@@ -1,0 +1,117 @@
+{
+  "name": "hdl-codage-perso",
+  "displayName": "VHDL Codage Perso",
+  "description": "Explorateur VHDL : connexions des signaux, FSM, hiérarchie et ports dans des vues sélectionnables.",
+  "version": "0.8.8",
+  "publisher": "local-personal",
+  "license": "UNLICENSED",
+  "private": true,
+  "engines": {
+    "vscode": ">=1.82.0"
+  },
+  "categories": [
+    "Programming Languages",
+    "Linters"
+  ],
+  "activationEvents": [
+    "onStartupFinished"
+  ],
+  "main": "./out/extension.js",
+  "contributes": {
+    "commands": [
+      {
+        "command": "hdlCodagePerso.lintActiveFile",
+        "title": "VHDL Codage Perso: Vérifier le fichier actif"
+      },
+      {
+        "command": "hdlCodagePerso.openRules",
+        "title": "VHDL Codage Perso: Ouvrir les paramètres de contrôles"
+      },
+      {
+        "command": "hdlCodagePerso.traceSignal",
+        "title": "VHDL Codage Perso: Visualiser les connexions du signal sous le curseur"
+      },
+      {
+        "command": "hdlCodagePerso.openExplorer",
+        "title": "VHDL Codage Perso: Ouvrir l’explorateur",
+        "icon": "$(circuit-board)"
+      },
+      {
+        "command": "hdlCodagePerso.chooseViews",
+        "title": "VHDL Codage Perso: Choisir les vues à afficher",
+        "icon": "$(circuit-board)"
+      },
+      {
+        "command": "hdlCodagePerso.openDemo",
+        "title": "VHDL Codage Perso: Ouvrir l’exemple interactif"
+      }
+    ],
+    "keybindings": [
+      {
+        "command": "hdlCodagePerso.traceSignal",
+        "key": "ctrl+alt+v",
+        "when": "editorTextFocus && (resourceExtname == .vhd || resourceExtname == .vhdl)"
+      }
+    ],
+    "menus": {
+      "editor/context": [
+        {
+          "command": "hdlCodagePerso.traceSignal",
+          "when": "resourceExtname == .vhd || resourceExtname == .vhdl",
+          "group": "navigation"
+        },
+        {
+          "command": "hdlCodagePerso.openExplorer",
+          "when": "resourceExtname =~ /\\.(vhd|vhdl)$/i",
+          "group": "navigation@2"
+        }
+      ],
+      "editor/title": [
+        {
+          "command": "hdlCodagePerso.openExplorer",
+          "when": "resourceExtname =~ /\\.(vhd|vhdl)$/i",
+          "group": "navigation@1"
+        }
+      ]
+    },
+    "configuration": {
+      "title": "VHDL Codage Perso",
+      "properties": {
+        "hdlCodagePerso.maxLineLength": {
+          "type": "number",
+          "default": 0,
+          "minimum": 0,
+          "description": "Longueur maximale d’une ligne. Mettre 0 pour désactiver ce contrôle."
+        },
+        "hdlCodagePerso.checkTrailingWhitespace": {
+          "type": "boolean",
+          "default": false,
+          "description": "Signale les espaces inutiles à la fin des lignes."
+        },
+        "hdlCodagePerso.indentation": {
+          "type": "string",
+          "enum": [
+            "any",
+            "spaces",
+            "tabs"
+          ],
+          "default": "any",
+          "description": "Style d’indentation à vérifier."
+        }
+      }
+    }
+  },
+  "scripts": {
+    "compile": "tsc -p ./",
+    "watch": "tsc -watch -p ./",
+    "package": "vsce package --allow-missing-repository",
+    "vscode:prepublish": "npm run compile",
+    "test": "npm run compile && node --test tests/*.test.cjs"
+  },
+  "devDependencies": {
+    "@types/node": "^22.17.0",
+    "@types/vscode": "^1.82.0",
+    "@vscode/vsce": "^3.2.0",
+    "typescript": "^5.9.0"
+  }
+}
