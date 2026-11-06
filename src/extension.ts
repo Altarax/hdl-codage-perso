@@ -13,6 +13,33 @@ interface DocumentSnapshot {
 const diagnostics = vscode.languages.createDiagnosticCollection('hdlCodagePerso');
 let snapshots = new WeakMap<vscode.TextDocument, DocumentSnapshot>();
 
+class UnusedFileDecorationProvider implements vscode.FileDecorationProvider {
+  private readonly changeEmitter = new vscode.EventEmitter<vscode.Uri | vscode.Uri[] | undefined>();
+  readonly onDidChangeFileDecorations = this.changeEmitter.event;
+  private readonly unusedFiles = new Set<string>();
+
+  provideFileDecoration(uri: vscode.Uri): vscode.FileDecoration | undefined {
+    if (!this.unusedFiles.has(uri.toString())) return undefined;
+    return {
+      color: new vscode.ThemeColor('editorWarning.foreground'),
+      tooltip: 'Signal ou port non utilisé dans ce fichier.'
+    };
+  }
+
+  update(uri: vscode.Uri, hasUnusedSignals: boolean): void {
+    const key = uri.toString();
+    const isDecorated = this.unusedFiles.has(key);
+    if (isDecorated === hasUnusedSignals) return;
+    if (hasUnusedSignals) this.unusedFiles.add(key);
+    else this.unusedFiles.delete(key);
+    this.changeEmitter.fire(uri);
+  }
+
+  dispose(): void {
+    this.changeEmitter.dispose();
+  }
+}
+
 function snapshot(document: vscode.TextDocument): DocumentSnapshot {
   const cached = snapshots.get(document);
   if (cached?.version === document.version) return cached;
@@ -101,12 +128,22 @@ export function activate(context: vscode.ExtensionContext): void {
   const explorer = new VhdlExplorer(context);
   context.subscriptions.push(explorer);
 
+  const unusedFileDecorations = new UnusedFileDecorationProvider();
+  context.subscriptions.push(
+    unusedFileDecorations,
+    vscode.window.registerFileDecorationProvider(unusedFileDecorations)
+  );
+
   const lintOne = (document: vscode.TextDocument) => {
-    if (!languageForDocument(document) || document !== vscode.window.activeTextEditor?.document) return;
-    diagnostics.set(document.uri, [...lintDocument(document), ...unusedSignalDiagnostics(document)]);
+    if (!languageForDocument(document)) return;
+    const unused = unusedSignalDiagnostics(document);
+    unusedFileDecorations.update(document.uri, unused.length > 0);
+    if (document !== vscode.window.activeTextEditor?.document) return;
+    diagnostics.set(document.uri, [...lintDocument(document), ...unused]);
   };
 
   context.subscriptions.push(diagnostics);
+  context.subscriptions.push(vscode.workspace.onDidOpenTextDocument(lintOne));
   context.subscriptions.push(vscode.workspace.onDidChangeTextDocument(event => lintOne(event.document)));
   context.subscriptions.push(vscode.workspace.onDidSaveTextDocument(lintOne));
   context.subscriptions.push(vscode.window.onDidChangeActiveTextEditor(editor => {
@@ -116,6 +153,7 @@ export function activate(context: vscode.ExtensionContext): void {
   context.subscriptions.push(vscode.workspace.onDidChangeConfiguration(event => {
     if (event.affectsConfiguration('hdlCodagePerso') && vscode.window.activeTextEditor) lintOne(vscode.window.activeTextEditor.document);
   }));
+  for (const document of vscode.workspace.textDocuments) lintOne(document);
   if (vscode.window.activeTextEditor) lintOne(vscode.window.activeTextEditor.document);
 
   context.subscriptions.push(vscode.languages.registerDocumentSymbolProvider(selector, {
@@ -217,7 +255,7 @@ export function activate(context: vscode.ExtensionContext): void {
         hover.appendCodeblock(name, language);
       }
       if (declarations.length) {
-        hover.appendMarkdown(`Déclaration trouvée dans **${declarations.length}** emplacement(s).`);
+        hover.appendMarkdown(`\n\nDéclaration trouvée dans **${declarations.length}** emplacement(s).`);
         const first = declarations[0];
         hover.appendMarkdown(`\n\n${vscode.workspace.asRelativePath(first.uri)}:${first.range.start.line + 1}`);
       } else if (packageConstant) {

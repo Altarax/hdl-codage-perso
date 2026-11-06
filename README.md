@@ -31,7 +31,7 @@ L’interface s’ouvre par défaut avec les vues côte à côte, avec le fichie
 
 Survoler un signal, une constante ou un port dans le code affiche son type, le sens du port, sa valeur initiale et les affectations ou raccordements locaux détectés. Les constantes reconnues dans `commons/package/` affichent aussi leur valeur et leur emplacement.
 
-Un soulignement ondulé d’avertissement indique les ports ou signaux sans référence dans l’architecture courante. Les ports sont vérifiés sur toutes les architectures de leur entité dans le fichier. Les commentaires et chaînes ne comptent pas comme des utilisations.
+Un soulignement ondulé d’avertissement indique les ports ou signaux sans référence dans l’architecture courante. Les ports sont vérifiés sur toutes les architectures de leur entité dans le fichier. Les commentaires et chaînes ne comptent pas comme des utilisations. Dans l’explorateur de fichiers de VS Code, un fichier VHDL analysé contenant un port ou un signal inutilisé apparaît aussi en jaune ; la couleur se met à jour à l’ouverture et à la modification du fichier.
 
 Dans le code VHDL, double-cliquer sur le nom d’un port ou d’un signal reconnu met à jour ses connexions si l’explorateur est déjà ouvert. La sélection est résolue dans l’architecture du fichier actif, y compris dans la déclaration de ses ports. VS Code transmet une sélection complète à la souris : sélectionner exactement le même identifiant par glisser peut donc également déclencher cette action. Les commentaires, chaînes, sélections au clavier et déplacements simples du curseur ne déclenchent pas cette action.
 

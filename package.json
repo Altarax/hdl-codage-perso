@@ -2,7 +2,7 @@
   "name": "hdl-codage-perso",
   "displayName": "VHDL Codage Perso",
   "description": "Explorateur VHDL : connexions des signaux, FSM, hiérarchie et ports dans des vues sélectionnables.",
-  "version": "0.8.8",
+  "version": "0.8.9",
   "publisher": "local-personal",
   "license": "UNLICENSED",
   "private": true,
