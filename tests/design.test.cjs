@@ -12,6 +12,40 @@ test('entity interfaces: grouped names, directions and generic clause', () => {
   assert.equal(ports.find(port => port.name === 'done_o').direction, 'out');
 });
 
+test('mixed-case declarations, multiline ports, nested literals and generic-only instances', () => {
+  const source = {
+    uri: 'file:///mixed.VhD', name: 'mixed.VhD',
+    text: [
+      'EnTiTy Child IS PoRt (SIGNAL A, B : IN',
+      ' bit := \u00270\u0027; C : OUT bit); EnD Child;',
+      'aRcHiTeCtUrE RTL OF cHiLd IS BEGIN c <= a; END;',
+      'ENTITY Top IS END ENTITY;',
+      'ARCHITECTURE Main OF TOP IS SIGNAL net : bit; BEGIN',
+      ' U: EnTiTy WoRk.CHILD(RtL) PoRt MaP (\u00271\u0027, B => net, C => net);',
+      ' G: ENTITY WORK.Other GENERIC MAP (WIDTH => 4);',
+      ' P: ENTITY work.Plain;',
+      ' END Main;'
+    ].join('\n')
+  };
+  const [, top] = parseArchitectures(source);
+  assert.deepEqual(top.instances.map(instance => instance.entity), ['CHILD', 'Other', 'Plain']);
+  assert.equal(top.instances[0].architecture, 'RtL');
+  assert.equal(top.instances[0].associations[0].actual, "'1'");
+  const data = buildDashboard([source], source.uri, 'CHILD.rtl', 'b');
+  assert.equal(data.selectedSignal, 'B');
+  assert.equal(data.signals[0].value, "'0'");
+  assert.equal(source.text.split('\n')[data.signals[0].location.line][data.signals[0].location.character], 'A');
+});
+
+test('entity-only files expose ports and do not pick up a later entity interface', () => {
+  const source = { uri: 'file:///entity.vhd', name: 'entity.vhd',
+    text: 'entity Empty is end Empty; ENTITY Actual IS PORT (I : bit); END aCtUaL;' };
+  assert.deepEqual(entityPorts(source).get('empty'), []);
+  const data = buildDashboard([source], source.uri, '', 'i', source.text.indexOf('I :'));
+  assert.equal(data.architecture, 'actual.');
+  assert.equal(data.selectedSignal, 'I');
+});
+
 test('connection graph follows input and output port directions and keeps named architecture', () => {
   const input = dashboard('valid_s');
   assert.ok(input.connections.connections.some(edge => edge.from === 'valid_s' && edge.to === 'u_worker.valid_i'));

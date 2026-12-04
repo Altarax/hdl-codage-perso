@@ -1,96 +1,156 @@
 import * as vscode from 'vscode';
 
-export interface ProjectFolder { id: string; label: string; enabled: boolean; alwaysIncluded?: boolean }
-interface Folder { id: string; label: string; defaultEnabled: boolean; alwaysIncluded?: boolean }
-interface ScopedFile { uri: vscode.Uri; folder: string }
+export interface ProjectFolder { id: string; label: string; depth: number; enabled: boolean; mixed?: boolean; alwaysIncluded?: boolean }
 export interface ProjectSelection { key: string; files: readonly vscode.Uri[]; sharedFiles: readonly vscode.Uri[]; includeTestbench: boolean }
+interface ScopedFile { uri: vscode.Uri; path: string; folder: string; shared: boolean; bench: boolean }
 
 const generatedExclude = '**/{node_modules,.git,.Xil,out,dist,*.cache,*.runs,*.sim,ip_user_files}/**';
 const basicExclude = '**/{node_modules,.git,out,dist}/**';
-/** Match the entity name or the file stem, never an unrelated parent path. */
+export const vhdlGlob = '**/*.{[vV][hH][dD],[vV][hH][dD][lL]}';
+export const sharedPackageGlob = '[cC][oO][mM][mM][oO][nN][sS]/[pP][aA][cC][kK][aA][gG][eE]/' + vhdlGlob;
+export const isVhdlPath = (path: string): boolean => /\.(?:vhd|vhdl)$/i.test(path);
 export const isTestbenchName = (name: string): boolean => /(?:^tb_|_tb$)/i.test(name.replace(/\.(?:vhd|vhdl)$/i, ''));
+export const isSharedPackage = (path: string): boolean => /^commons\/package\//i.test(path);
+const isBenchFolder = (path: string) => /(?:^|\/)testbench(?:\/|$)/i.test(path);
 const cancelled = (token: vscode.CancellationToken) => { if (token.isCancellationRequested) throw new vscode.CancellationError(); };
-const pathKey = (path: string) => process.platform === 'win32' ? path.toLowerCase() : path;
-const vhdlGlob = '*.{vhd,vhdl,VHD,VHDL}';
+const pathKey = (uri: vscode.Uri, path: string) => uri.scheme === 'file' && process.platform === 'win32' ? path.toLowerCase() : path;
+const parent = (path: string) => path.slice(0, Math.max(0, path.lastIndexOf('/')));
 
-/** Discover file names first. Excluded folders never reach the VHDL catalogue. */
+export function relativeVhdlPath(root: vscode.Uri, resource: vscode.Uri): string | undefined {
+  const prefix = root.path.replace(/\/$/, '') + '/';
+  return root.scheme === resource.scheme && root.authority === resource.authority &&
+    pathKey(root, resource.path).startsWith(pathKey(root, prefix)) ? resource.path.slice(prefix.length) : undefined;
+}
+
+export function workspaceRoot(resource: vscode.Uri): vscode.WorkspaceFolder | undefined {
+  return [...(vscode.workspace.workspaceFolders ?? [])].sort((a, b) => b.uri.path.length - a.uri.path.length)
+    .find(root => relativeVhdlPath(root.uri, resource) !== undefined);
+}
+
+/** Inventory paths without parsing files; selected directories control the source catalogue. */
 export class ProjectScope {
-  private inventoryKey?: string;
+  private inventory?: { key: string; files: ScopedFile[] };
   private generation = 0;
-  private files: ScopedFile[] = [];
-  private sharedFiles: vscode.Uri[] = [];
-  private activeMaster?: 'modules' | 'testbench';
-  private groups = new Map<string, Folder>();
+  private rootKey = '';
+  private activeBranch = '';
+  private activeBench = false;
+  private directoryPaths = new Map<string, string>();
   private readonly overrides = new Map<string, boolean>();
 
   constructor(saved: Record<string, boolean> = {}) {
     for (const [id, enabled] of Object.entries(saved)) if (typeof enabled === 'boolean') this.overrides.set(id, enabled);
   }
 
-  invalidate(): void { this.inventoryKey = undefined; this.generation++; }
+  invalidate(): void { this.inventory = undefined; this.generation++; }
+
+  private id(path: string): string { return JSON.stringify([this.rootKey, path]); }
+
+  private enabled(path: string): boolean {
+    for (let folder = path;; folder = parent(folder)) {
+      const value = this.overrides.get(this.id(folder));
+      if (value !== undefined) return value;
+      if (!folder.includes('/')) return folder === this.activeBranch;
+    }
+  }
 
   get folders(): ProjectFolder[] {
-    return [...this.groups.values()].map(folder => ({ id: folder.id, label: folder.label, enabled: folder.alwaysIncluded || (this.overrides.get(folder.id) ?? folder.defaultEnabled), alwaysIncluded: folder.alwaysIncluded }));
+    const folders = new Map<string, ProjectFolder>();
+    for (const [path, label] of this.directoryPaths) folders.set(path, {
+      id: this.id(path), label,
+      depth: path ? path.split('/').length - 1 : 0, enabled: this.enabled(path)
+    });
+    const sort = (a: string, b: string) => a.localeCompare(b, undefined, { numeric: true, sensitivity: 'base' }) || a.localeCompare(b);
+    const ordered: ProjectFolder[] = [];
+    const children = new Map<string, string[]>();
+    for (const path of [...folders.keys()].sort(sort)) {
+      if (!path) continue;
+      const key = parent(path);
+      const group = children.get(key) ?? [];
+      group.push(path); children.set(key, group);
+    }
+    const visit = (path: string): boolean => {
+      const folder = folders.get(path)!;
+      ordered.push(folder);
+      for (const child of children.get(path) ?? []) {
+        const mixed = visit(child);
+        if (mixed || folders.get(child)!.enabled !== folder.enabled) folder.mixed = true;
+      }
+      return folder.mixed === true;
+    };
+    if (folders.has('')) ordered.push(folders.get('')!);
+    for (const path of children.get('') ?? []) visit(path);
+    const shared = this.inventory?.files.find(file => file.shared);
+    if (shared) ordered.unshift({ id: this.id('commons/package'), label: 'commons/package', depth: 0, enabled: true, alwaysIncluded: true });
+    return ordered;
   }
 
   setEnabled(id: string, enabled: boolean): boolean {
-    const folder = this.groups.get(id);
-    if (!folder || folder.alwaysIncluded || (this.overrides.get(id) ?? folder.defaultEnabled) === enabled) return false;
-    this.overrides.set(id, enabled); return true;
+    const folder = [...this.directoryPaths.keys()].find(path => this.id(path) === id);
+    if (folder === undefined) return false;
+    let changed = this.overrides.get(id) !== enabled;
+    for (const path of this.directoryPaths.keys()) if (folder && path.startsWith(folder + '/')) {
+      changed = this.overrides.delete(this.id(path)) || changed;
+    }
+    this.overrides.set(id, enabled);
+    return changed;
   }
 
   get preferences(): Record<string, boolean> { return Object.fromEntries(this.overrides); }
 
   get selection(): ProjectSelection {
-    const enabled = new Set(this.folders.filter(folder => folder.enabled).map(folder => folder.id));
-    return {
-      key: JSON.stringify([this.inventoryKey, this.generation, [...enabled].sort()]),
-      files: this.files.filter(file => enabled.has(file.folder)).map(file => file.uri),
-      sharedFiles: this.sharedFiles,
-      includeTestbench: this.activeMaster === 'testbench'
-    };
+    const files: vscode.Uri[] = [], sharedFiles: vscode.Uri[] = [];
+    let includeTestbench = this.activeBench;
+    for (const file of this.inventory?.files ?? []) {
+      if (file.shared) sharedFiles.push(file.uri);
+      else if (!this.enabled(file.folder) || (!this.activeBench && !file.bench && isTestbenchName(file.path.split('/').pop() ?? ''))) continue;
+      if (file.bench) includeTestbench = true;
+      files.push(file.uri);
+    }
+    return { key: JSON.stringify([this.generation, files.map(uri => uri.toString()), includeTestbench]), files, sharedFiles, includeTestbench };
   }
 
   async discover(includeGenerated: boolean, token: vscode.CancellationToken, sourceUri?: vscode.Uri): Promise<void> {
     cancelled(token);
-    const roots = [...(vscode.workspace.workspaceFolders ?? [])].sort((a, b) => b.uri.path.length - a.uri.path.length);
-    const sourceRoot = sourceUri && roots.find(candidate => candidate.uri.scheme === sourceUri.scheme && candidate.uri.authority === sourceUri.authority && pathKey(sourceUri.path).startsWith(pathKey(candidate.uri.path.replace(/\/$/, '') + '/')));
-    const relative = sourceRoot && sourceUri ? sourceUri.path.slice(sourceRoot.uri.path.replace(/\/$/, '').length + 1) : '';
-    const segments = relative.split('/').filter(Boolean);
-    const rootFolder = segments[0] ?? '';
-    const master = /^modules$/i.test(rootFolder) ? 'modules' : /^testbench$/i.test(rootFolder) ? 'testbench' : undefined;
-    const key = JSON.stringify([includeGenerated, sourceRoot?.uri.toString(), master, rootFolder]);
-    if (this.inventoryKey === key) return;
-    const generation = this.generation;
-    const exclude = includeGenerated ? basicExclude : generatedExclude;
-    const patterns: Array<{ kind: 'master' | 'shared'; pattern: string }> = [];
-    if (sourceRoot && master) patterns.push({ kind: 'master', pattern: `${rootFolder}/**/${vhdlGlob}` });
-    if (sourceRoot) patterns.push({ kind: 'shared', pattern: `commons/package/**/${vhdlGlob}` });
-    const found = await Promise.all(patterns.map(async item => ({
-      kind: item.kind,
-      uris: await vscode.workspace.findFiles(new vscode.RelativePattern(sourceRoot!, item.pattern), exclude, undefined, token)
-    })));
-    cancelled(token);
-    if (generation !== this.generation) throw new vscode.CancellationError();
-    const groups = new Map<string, Folder>(), files: ScopedFile[] = [], sharedFiles: vscode.Uri[] = [];
-    const masterId = sourceRoot && master ? JSON.stringify([sourceRoot.uri.toString(), master]) : undefined;
-    const sharedId = sourceRoot ? JSON.stringify([sourceRoot.uri.toString(), 'commons/package']) : undefined;
-    if (masterId && master) groups.set(masterId, { id: masterId, label: `${sourceRoot!.name} / ${master}`, defaultEnabled: true });
-    if (sharedId) groups.set(sharedId, { id: sharedId, label: `${sourceRoot!.name} / commons/package`, defaultEnabled: true, alwaysIncluded: true });
-    const seen = new Set<string>();
-    for (const result of found) for (const uri of result.uris) {
-      const id = result.kind === 'shared' ? sharedId : masterId;
-      if (!id || seen.has(uri.toString())) continue;
-      seen.add(uri.toString());
-      if (result.kind === 'shared') sharedFiles.push(uri);
-      // Testbench source is included only when it is the active master folder.
-      else if (master === 'testbench' || !isTestbenchName(uri.path.split('/').pop() ?? '')) files.push({ uri, folder: id });
+    if (!sourceUri || sourceUri.scheme === 'untitled') {
+      this.inventory = undefined; this.directoryPaths.clear(); this.activeBench = false;
+      return;
     }
-    cancelled(token);
-    this.files = files;
-    this.sharedFiles = sharedFiles;
-    this.activeMaster = master;
-    this.groups = groups;
-    this.inventoryKey = key;
+    const workspace = workspaceRoot(sourceUri);
+    const root = workspace?.uri ?? vscode.Uri.joinPath(sourceUri, '..');
+    const generation = this.generation;
+    const rootKey = root.toString(), key = JSON.stringify([rootKey, includeGenerated]);
+    const relative = relativeVhdlPath(root, sourceUri) ?? '';
+    if (this.inventory?.key !== key) {
+      const exclude = includeGenerated ? basicExclude : generatedExclude;
+      const uris = workspace
+        ? await vscode.workspace.findFiles(new vscode.RelativePattern(root, vhdlGlob), exclude, undefined, token)
+        : (await vscode.workspace.fs.readDirectory(root))
+          .filter(([name, type]) => (type & vscode.FileType.File) !== 0 && isVhdlPath(name))
+          .map(([name]) => vscode.Uri.joinPath(root, name));
+      cancelled(token);
+      if (generation !== this.generation) throw new vscode.CancellationError();
+      const files: ScopedFile[] = [];
+      for (const uri of uris) {
+        const path = relativeVhdlPath(root, uri);
+        if (!path || !isVhdlPath(path)) continue;
+        const folder = pathKey(root, parent(path));
+        files.push({ uri, path, folder, shared: isSharedPackage(path), bench: isBenchFolder(folder) });
+      }
+      files.sort((a, b) => a.path.localeCompare(b.path));
+      this.inventory = { key, files };
+      this.directoryPaths = new Map();
+      for (const file of files) {
+        if (file.shared) continue;
+        let displayPath = parent(file.path);
+        for (let path = file.folder;; path = parent(path)) {
+          if (!this.directoryPaths.has(path)) this.directoryPaths.set(path, displayPath.split('/').pop() || 'À la racine');
+          if (!path.includes('/')) break;
+          displayPath = parent(displayPath);
+        }
+      }
+    }
+    this.rootKey = rootKey;
+    this.activeBranch = pathKey(root, parent(relative).split('/')[0]);
+    this.activeBench = isBenchFolder(relative) || isTestbenchName(relative.split('/').pop() ?? '');
   }
 }

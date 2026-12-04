@@ -6,7 +6,10 @@ const { pathToFileURL, fileURLToPath } = require('node:url');
 const Module = require('node:module');
 const fixture = fs.readFileSync('examples/controller.vhd', 'utf8');
 const noop = () => ({ dispose() {} });
-const uri = value => ({ toString: () => value, get fsPath() { return fileURLToPath(value); }, path: new URL(value).pathname });
+const uri = value => {
+  const parsed = new URL(value);
+  return { toString: () => value, get fsPath() { return fileURLToPath(value); }, path: parsed.pathname, scheme: parsed.protocol.slice(0, -1), authority: parsed.host };
+};
 class Position { constructor(line, character) { this.line = line; this.character = character; } }
 class Range { constructor(start, end) { this.start = start; this.end = end; } }
 let activePanel;
@@ -24,7 +27,9 @@ const editor = { document: doc, selection: { active: doc.positionAt(fixture.inde
 const mock = {
   CancellationTokenSource: class { token = { isCancellationRequested: false }; cancel() { this.token.isCancellationRequested = true; } dispose() {} },
   CancellationError: class extends Error {},
-  Uri: { parse: uri, joinPath: (base, ...parts) => uri(`${base.toString().replace(/\/$/, '')}/${parts.join('/')}`) },
+  Uri: { parse: uri, joinPath: (base, ...parts) => uri(new URL(parts.join('/'), base.toString().replace(/\/$/, '') + '/').toString()) },
+  FileType: { File: 1 },
+  RelativePattern: class { constructor(base, pattern) { this.base = base; this.pattern = pattern; } },
   Position, Range, StatusBarAlignment: { Right: 2 }, ViewColumn: { One: 1, Beside: -2 },
   window: {
     activeTextEditor: editor,
@@ -42,11 +47,14 @@ const mock = {
     }
   },
   workspace: { onDidChangeTextDocument: noop, asRelativePath: value => value.path, openTextDocument: async () => doc,
-    fs: { readFile: async value => Buffer.from(fs.readFileSync(fileURLToPath(value.toString()))) } }
+    textDocuments: [doc], createFileSystemWatcher: () => ({ ...noop(), onDidCreate: noop, onDidChange: noop, onDidDelete: noop }),
+    fs: { readDirectory: async () => [], readFile: async value => Buffer.from(fs.readFileSync(fileURLToPath(value.toString()))) } }
 };
 const originalLoad = Module._load;
 Module._load = function(id, ...args) { return id === 'vscode' ? mock : originalLoad.call(this, id, ...args); };
 const { VhdlExplorer } = require('../out/explorer');
+const { ProjectIndex } = require('../out/project');
+const { ProjectScope, isVhdlPath } = require('../out/projectScope');
 Module._load = originalLoad;
 const settle = () => new Promise(resolve => setImmediate(resolve));
 
@@ -65,7 +73,7 @@ test('explorer opens directly; checkboxes persist and signal selection reuses th
   activePanel.receive({ type: 'signal', name: 'ready_s' }); await settle(); await settle();
   const next = activePanel.messages.findLast(message => message.type === 'model');
   assert.equal(next.data.selectedSignal, 'ready_s');
-  assert.equal(next.preferences.followCursor, false);
+  assert.equal(Object.hasOwn(next.preferences, 'followCursor'), false);
   assert.equal(saved.get('vhdlExplorer.preferences').views.connections, true);
   await explorer.show(); assert.equal(createCount, 1);
   activePanel.receive({ type: 'open', location: { uri: 'file:///unknown/private.txt', line: 0, character: 0 } }); await settle();
@@ -73,4 +81,54 @@ test('explorer opens directly; checkboxes persist and signal selection reuses th
   activePanel.receive({ type: 'open', location: { uri: doc.uri.toString(), line: 30, character: 0 } }); await settle();
   assert.deepEqual(shownFiles, [doc.uri.toString()]);
   explorer.dispose();
+});
+
+test('arbitrary nested folders and files at root are selectable, with shared packages kept', async () => {
+  const root = uri('file:///project');
+  mock.workspace.workspaceFolders = [{ uri: root, name: 'project' }];
+  const paths = ['rtl/core/Top.VhD', 'rtl/core/Other.VHDL', 'rtl/peripherals/p.vhd', 'libraries/ip/leaf.vhdl',
+    'standalone.vhd', 'Commons/Package/types.VHD', 'testbench/tb_top.vhd', 'rtl/core/debug_tb.VHD', 'doc.txt'];
+  mock.workspace.findFiles = async () => paths.map(path => mock.Uri.joinPath(root, path));
+  const token = { isCancellationRequested: false };
+  const scope = new ProjectScope();
+  try {
+    await scope.discover(false, token, mock.Uri.joinPath(root, paths[0]));
+    const names = () => scope.selection.files.map(file => file.path).sort();
+    assert.deepEqual(names(), ['/project/Commons/Package/types.VHD', '/project/rtl/core/Other.VHDL', '/project/rtl/core/Top.VhD', '/project/rtl/peripherals/p.vhd']);
+    const folder = label => scope.folders.find(folder => folder.label === label);
+    assert.equal(folder('core').depth, 1);
+    assert.equal(folder('commons/package').alwaysIncluded, true);
+    scope.setEnabled(folder('core').id, false);
+    assert.equal(folder('rtl').mixed, true);
+    scope.setEnabled(folder('libraries').id, true);
+    scope.setEnabled(folder('À la racine').id, true);
+    assert.deepEqual(names(), ['/project/Commons/Package/types.VHD', '/project/libraries/ip/leaf.vhdl', '/project/rtl/peripherals/p.vhd', '/project/standalone.vhd']);
+    scope.setEnabled(folder('rtl').id, true);
+    assert.equal(folder('rtl').mixed, undefined);
+    assert.ok(names().includes('/project/rtl/core/Other.VHDL'));
+    scope.setEnabled(folder('testbench').id, true);
+    assert.ok(names().includes('/project/testbench/tb_top.vhd'));
+    assert.ok(isVhdlPath('UPPER.VHdL'));
+  } finally { delete mock.workspace.workspaceFolders; delete mock.workspace.findFiles; }
+});
+
+test('project uses open VHDL buffers and resolves a split mixed-case entity and architecture', async () => {
+  const make = (name, text) => ({ uri: 'file:///project/' + name, name, text });
+  const entity = make('interface.VHD', 'ENTITY BaSe IS PORT (InPut : IN bit); END BaSe;');
+  const body = make('logic.vhdl', 'ArChItEcTuRe RtL OF bASE IS BEGIN END;');
+  const top = make('top.vhd', 'entity Top is port (Src : in bit); end; architecture A of TOP is begin U: ENTITY work.BASE(rtl) PORT MAP (INPUT => src); end;');
+  const project = new ProjectIndex();
+  mock.workspace.textDocuments = [entity, body, top].map(file => ({ uri: uri(file.uri), getText: () => file.text }));
+  project.setScope({ key: 'fixture', files: [entity, body, top].map(file => uri(file.uri)), sharedFiles: [], includeTestbench: false });
+  const token = { isCancellationRequested: false }, progress = () => {};
+  try {
+    const ports = await project.resolvePorts(body, 'base.rtl', token, progress);
+    assert.equal(ports[0].name, 'InPut');
+    assert.equal(ports[0].location.uri, entity.uri);
+    for (const [source, id] of [[entity, 'base.'], [body, 'base.rtl']]) {
+      const design = await project.inspect(source, id, 'input', false, token, progress);
+      assert.equal(design.parents[0].label, 'TOP.U');
+      assert.ok(design.nodes.some(node => node.label === 'TOP.Src'));
+    }
+  } finally { mock.workspace.textDocuments = [doc]; }
 });

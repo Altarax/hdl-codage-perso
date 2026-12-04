@@ -1,5 +1,6 @@
 import * as vscode from 'vscode';
-import { maskVhdl as maskCommentsAndStrings } from './vhdlSyntax';
+import { entityUnits } from './design';
+import { designHeaders, maskVhdl as maskCommentsAndStrings } from './vhdlSyntax';
 export { maskCommentsAndStrings };
 
 export type HdlLanguage = 'vhdl';
@@ -19,7 +20,7 @@ export function languageForDocument(document: vscode.TextDocument): HdlLanguage 
   return undefined;
 }
 
-export function collectDeclarations(source: string): HdlDeclaration[] {
+export function collectDeclarations(source: string, uri = ''): HdlDeclaration[] {
   const clean = maskCommentsAndStrings(source);
   const declarations: HdlDeclaration[] = [];
   const seen = new Set<string>();
@@ -29,37 +30,27 @@ export function collectDeclarations(source: string): HdlDeclaration[] {
     seen.add(key);
     declarations.push({ name, scope, kind, offset, endOffset });
   };
-  let lineOffset = 0;
-  for (const line of clean.split(/(?<=\n)/)) {
-    const content = line.replace(/[\r\n]+$/, '');
-    const base = content.search(/\S/);
-    if (base >= 0) {
-      const trimmed = content.slice(base);
-      const pos = lineOffset + base;
-      let match = /^(entity|architecture|package(?:\s+body)?|context|configuration)\s+([a-z][\w]*)\b/i.exec(trimmed);
-      if (match) {
-        const kind = match[1].toLowerCase().startsWith('architecture') ? vscode.SymbolKind.Module : vscode.SymbolKind.Interface;
-        add(match[2], 'designUnit', kind, pos + match[0].lastIndexOf(match[2]));
-      }
-      match = /^(type|subtype)\s+([a-z][\w]*)\b/i.exec(trimmed);
-      if (match) add(match[2], 'type', vscode.SymbolKind.Struct, pos + match[0].lastIndexOf(match[2]));
-      match = /^(function|procedure)\s+(?:"([^"]+)"|([a-z][\w]*))/i.exec(trimmed);
-      if (match) {
-        const name = match[2] ?? match[3];
-        add(name, 'function', vscode.SymbolKind.Function, pos + match[0].lastIndexOf(name));
-      }
-      match = /^(signal|constant|variable|shared\s+variable|file)\s+([^:;]+)\s*:/i.exec(trimmed);
-      if (match) {
-        const scope = match[1].toLowerCase().includes('constant') ? 'constant' : match[1].toLowerCase().includes('variable') ? 'variable' : 'signal';
-        const kind = scope === 'constant' ? vscode.SymbolKind.Constant : scope === 'variable' ? vscode.SymbolKind.Variable : vscode.SymbolKind.Field;
-        for (const nameMatch of match[2].matchAll(/[a-z][\w]*/gi)) {
-          add(nameMatch[0], scope, kind, pos + match[0].indexOf(match[2]) + (nameMatch.index ?? 0));
-        }
-      }
-      match = /^([a-z][\w]*)\s*:\s*(in|out|inout|buffer|linkage)\b/i.exec(trimmed);
-      if (match) add(match[1], 'port', vscode.SymbolKind.Field, pos);
+  for (const unit of designHeaders(clean)) {
+    add(unit.name, 'designUnit', unit.kind === 'architecture' ? vscode.SymbolKind.Module : vscode.SymbolKind.Interface, unit.nameStart);
+  }
+  const lineStarts = [0];
+  for (const match of clean.matchAll(/\n/g)) lineStarts.push(match.index! + 1);
+  for (const unit of entityUnits({ uri, name: '', text: source })) for (const port of unit.signals) {
+    add(port.name, 'port', vscode.SymbolKind.Field, lineStarts[port.location.line] + port.location.character);
+  }
+  for (const match of clean.matchAll(/\b(end\s+)?(type|subtype|function|procedure)\s+([a-z]\w*)\b/gi)) {
+    if (match[1]) continue;
+    const subprogram = /^(function|procedure)$/i.test(match[2]);
+    add(match[3], subprogram ? 'function' : 'type', subprogram ? vscode.SymbolKind.Function : vscode.SymbolKind.Struct,
+      match.index! + match[0].lastIndexOf(match[3]));
+  }
+  for (const match of clean.matchAll(/\b(signal|constant|variable|file)(\s+)([a-z]\w*(?:\s*,\s*[a-z]\w*)*)\s*:(?!=)/gi)) {
+    const keyword = match[1].toLowerCase();
+    const scope = keyword === 'constant' ? 'constant' : keyword === 'variable' ? 'variable' : 'signal';
+    const kind = scope === 'constant' ? vscode.SymbolKind.Constant : scope === 'variable' ? vscode.SymbolKind.Variable : vscode.SymbolKind.Field;
+    for (const name of match[3].matchAll(/[a-z]\w*/gi)) {
+      add(name[0], scope, kind, match.index! + match[1].length + match[2].length + name.index!);
     }
-    lineOffset += line.length;
   }
   return declarations.sort((a, b) => a.offset - b.offset);
 }

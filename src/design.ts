@@ -1,4 +1,4 @@
-import { maskVhdl, matchingParen, splitTopLevel } from './vhdlSyntax';
+import { designHeaders, maskVhdl, matchingParen, splitTopLevel } from './vhdlSyntax';
 import { detectStateMachines, ExternalConstant } from './fsm';
 
 export interface SourceFile { uri: string; name: string; text: string }
@@ -30,13 +30,13 @@ export interface DashboardData {
 export interface DashboardViews { connections: boolean; fsm: boolean; hierarchy: boolean; signals: boolean }
 interface Token { value: string; lower: string; start: number; end: number }
 const architectureCache = new Map<string, { text: string; value: Architecture[] }>();
+const entityCache = new Map<string, { text: string; value: Architecture[] }>();
 const portCache = new Map<string, { text: string; value: Map<string, DesignSymbol[]> }>();
 const lineCache = new Map<string, { text: string; starts: number[] }>();
 const tokenCache = new WeakMap<Architecture, Token[]>();
 const assignmentCache = new WeakMap<Architecture, Assignment[]>();
 const fsmCache = new WeakMap<Architecture, { signature: string; machines: StateMachine[] }>();
 
-const id = '[a-z][a-z0-9_]*';
 const compact = (value: string) => value.replace(/\s+/g, ' ').trim();
 const names = (text: string) => [...maskVhdl(text).matchAll(/[a-z][a-z0-9_]*/gi)].map(match => match[0].toLowerCase());
 const includesName = (text: string, name: string) => names(text).includes(name.toLowerCase());
@@ -63,6 +63,15 @@ function architectureTokens(file: SourceFile, architecture: Architecture): Token
   let result = tokenCache.get(architecture);
   if (!result) { result = tokens(file.text.slice(architecture.start, architecture.end), architecture.start); tokenCache.set(architecture, result); }
   return result;
+}
+
+function designUnitEnd(clean: string, from: number, boundary: number, kind: string, name: string): number {
+  const body = clean.slice(from, boundary);
+  const closing = new RegExp('\\bend(?:\\s+(?:' + kind + '(?:\\s+' + name + ')?|' + name + '))?\\s*;', 'gi');
+  const last = [...body.matchAll(closing)].at(-1);
+  if (!last) return boundary;
+  const end = last.index! + last[0].length;
+  return /^(?:\s*(?:library|use|context)\s+[^;]+;)*\s*$/i.test(body.slice(end)) ? from + end : boundary;
 }
 
 function nextToken(items: Token[], start: number, value: string, end = items.length): number {
@@ -96,39 +105,39 @@ export function entityPorts(file: SourceFile): Map<string, DesignSymbol[]> {
   if (cached?.text === file.text) return cached.value;
   const clean = maskVhdl(file.text);
   const result = new Map<string, DesignSymbol[]>();
-  const units: RegExpMatchArray[] = [...clean.matchAll(/\b(entity|component)\s+([a-z][\w]*)(?:\s+is)?\s*(?=generic\b|port\b|end\b)/gi)];
-  // Also accept an entity with declarations between its header and interface.
-  for (const match of clean.matchAll(/\bentity\s+([a-z][\w]*)\s+is\b/gi)) {
-    if (!units.some(unit => unit.index === match.index)) {
-      const unit = [match[0], 'entity', match[1]] as unknown as RegExpMatchArray;
-      unit.index = match.index;
-      units.push(unit);
-    }
-  }
-  for (const match of units) {
-    const start = (match.index ?? 0) + match[0].length;
-    const ending = /\bend\s+(?:entity|component)\b|\bend\s*;|\barchitecture\s+\w+\s+of\b/gi;
-    ending.lastIndex = start;
-    const boundary = ending.exec(clean)?.index ?? clean.length;
-    const port = /\bport\s*\(/gi; port.lastIndex = match.index ?? 0;
-    const portMatch = port.exec(clean);
-    if (!portMatch || portMatch.index >= boundary) { result.set(match[2].toLowerCase(), []); continue; }
-    const open = clean.indexOf('(', portMatch.index);
-    const close = matchingParen(clean, open);
-    if (close < 0 || close > boundary) continue;
+  const source = maskVhdl(file.text, false);
+  const components = [...clean.matchAll(/\bcomponent\s+([a-z]\w*)(?:\s+is)?(?=\s+(?:port|generic|end)\b)/gi)]
+    .map(match => ({ name: match[1], headerEnd: match.index! + match[0].length }));
+  const entities = designHeaders(clean).filter(unit => unit.kind === 'entity');
+  // An actual entity interface takes precedence over a component of the same name.
+  for (const unit of [...components, ...entities]) {
     const fields: DesignSymbol[] = [];
-    for (const part of splitTopLevel(clean.slice(open + 1, close), ';')) {
-      const raw = maskVhdl(file.text.slice(open + 1 + part.offset, open + 1 + part.offset + part.text.length), false);
-      const declaration = /^(?:signal\s+)?([a-z][\w]*(?:\s*,\s*[a-z][\w]*)*)\s*:\s*(?:(inout|out|in|buffer|linkage)\b\s*)?(.+)$/i.exec(raw);
+    result.set(unit.name.toLowerCase(), fields);
+    let start = unit.headerEnd;
+    const generic = /\s*generic\s*\(/iy; generic.lastIndex = start;
+    if (generic.test(clean)) {
+      const end = matchingParen(clean, generic.lastIndex - 1);
+      if (end < 0) continue;
+      const separator = /\s*;\s*/y; separator.lastIndex = end + 1;
+      if (!separator.test(clean)) continue;
+      start = separator.lastIndex;
+    }
+    const port = /\s*port\s*\(/iy; port.lastIndex = start;
+    if (!port.test(clean)) continue;
+    const open = port.lastIndex - 1;
+    const close = matchingParen(clean, open);
+    if (close < 0) continue;
+    for (const part of splitTopLevel(clean.slice(open + 1, close), ';', source.slice(open + 1, close))) {
+      const declaration = /^((?:signal\s+)?)([a-z]\w*(?:\s*,\s*[a-z]\w*)*)\s*:\s*(?:(inout|out|in|buffer|linkage)\b\s*)?([\s\S]+)$/i.exec(part.text);
       if (!declaration) continue;
-      const [rawType, rawValue] = declaration[3].split(/:=/, 2);
+      const [rawType, rawValue] = declaration[4].split(/:=(.*)/s, 2);
       const type = compact(rawType);
-      const value = rawValue?.replace(/[\r\n]/g, ' ').replace(/[ \t]+/g, ' ').trim();
-      for (const item of declaration[1].matchAll(/[a-z][\w]*/gi)) {
-        fields.push({ name: item[0], kind: 'port', direction: declaration[2]?.toLowerCase() ?? 'in', type, value: value || undefined, typeName: names(type)[0] ?? '', location: location(file, open + 1 + part.offset + (item.index ?? 0)) });
+      const value = rawValue && compact(rawValue);
+      const firstName = open + 1 + part.offset + declaration[1].length;
+      for (const item of declaration[2].matchAll(/[a-z][\w]*/gi)) {
+        fields.push({ name: item[0], kind: 'port', direction: declaration[3]?.toLowerCase() ?? 'in', type, value: value || undefined, typeName: names(type)[0] ?? '', location: location(file, firstName + (item.index ?? 0)) });
       }
     }
-    result.set(match[2].toLowerCase(), fields);
   }
   if (portCache.size >= 8) portCache.clear();
   portCache.set(file.uri, { text: file.text, value: result });
@@ -139,18 +148,16 @@ export function parseArchitectures(file: SourceFile): Architecture[] {
   const cached = architectureCache.get(file.uri);
   if (cached?.text === file.text) return cached.value;
   const clean = maskVhdl(file.text);
-  const headers = [...clean.matchAll(/\barchitecture\s+([a-z][\w]*)\s+of\s+([a-z][\w]*)\s+is\b/gi)];
+  const headers = designHeaders(clean);
   const ports = entityPorts(file);
-  const result = headers.map((header, i) => {
-    const start = header.index ?? 0;
-    let end = headers[i + 1]?.index ?? clean.length;
-    const ending = new RegExp(`\\bend\\s+(?:architecture(?:\\s+${header[1]})?|${header[1]})\\s*;`, 'ig');
-    ending.lastIndex = start + header[0].length;
-    const closing = ending.exec(clean);
-    if (closing && closing.index < end) end = closing.index + closing[0].length;
+  const source = maskVhdl(file.text, false);
+  const entities = new Set(headers.filter(header => header.kind === 'entity').map(header => header.name.toLowerCase()));
+  const result = headers.flatMap((header, i): Architecture[] => {
+    if (header.kind !== 'architecture' || !header.entity) return [];
+    const { start, name, entity } = header;
+    const end = designUnitEnd(clean, header.headerEnd, headers[i + 1]?.start ?? clean.length, 'architecture', name);
     const body = clean.slice(start, end);
-    const source = maskVhdl(file.text, false);
-    const signals: DesignSymbol[] = [...(ports.get(header[2].toLowerCase()) ?? [])];
+    const signals: DesignSymbol[] = entities.has(entity.toLowerCase()) ? [...(ports.get(entity.toLowerCase()) ?? [])] : [];
     for (const match of body.matchAll(/\b(signal|variable|constant)\s+([a-z][\w]*(?:\s*,\s*[a-z][\w]*)*)\s*:\s*([^;:=]+)(?:\s*:=\s*[^;]*)?;/gi)) {
       const type = compact(match[3]);
       const namesStart = match[0].indexOf(match[2]);
@@ -164,27 +171,65 @@ export function parseArchitectures(file: SourceFile): Architecture[] {
       }
     }
     const instances: Instance[] = [];
-    const candidates = /\b([a-z][\w]*)\s*:\s*(?:entity\s+(?:[a-z][\w]*\s*\.\s*)?([a-z][\w]*)(?:\s*\(\s*([a-z][\w]*)\s*\))?|(?:component\s+)?([a-z][\w]*))(?![a-z0-9_])/gi;
+    const candidates = /\b([a-z]\w*)\s*:\s*(?:(entity)\s+(?:[a-z]\w*\s*\.\s*)?([a-z]\w*)(?:\s*\(\s*([a-z]\w*)\s*\))?|(component\s+)?([a-z]\w*))(?!\w)/gi;
     for (const match of body.matchAll(candidates)) {
-      const at = (match.index ?? 0) + match[0].length;
-      const statementEnd = body.indexOf(';', at);
-      if (statementEnd < 0) continue;
-      const portMap = /\bport\s+map\s*\(/i.exec(body.slice(at, statementEnd));
-      if (!portMap) continue;
-      const open = at + portMap.index + portMap[0].lastIndexOf('(');
-      const close = matchingParen(body, open);
-      if (close < 0 || close > statementEnd) continue;
-      const associations = splitTopLevel(body.slice(open + 1, close), ',').map((part, order) => {
-        const named = /^(.*?)\s*=>\s*([\s\S]+)$/.exec(part.text);
-        return { formal: named ? compact(named[1]) : `#${order}`, actual: compact(file.text.slice(start + open + 1 + part.offset, start + open + 1 + part.offset + part.text.length).split('=>').slice(named ? 1 : 0).join('=>')), location: location(file, start + open + 1 + part.offset) };
-      });
-      instances.push({ label: match[1], entity: match[2] ?? match[4], architecture: match[3], associations, location: location(file, start + (match.index ?? 0)) });
+      let at = (match.index ?? 0) + match[0].length;
+      const genericMap = /\s*generic\s+map\s*\(/iy; genericMap.lastIndex = at;
+      const hasGenerics = genericMap.test(body);
+      if (hasGenerics) {
+        const close = matchingParen(body, genericMap.lastIndex - 1);
+        if (close < 0) continue;
+        at = close + 1;
+      }
+      const portMap = /\s*port\s+map\s*\(/iy; portMap.lastIndex = at;
+      let associations: PortAssociation[] = [];
+      if (portMap.test(body)) {
+        const open = portMap.lastIndex - 1, close = matchingParen(body, open);
+        if (close < 0) continue;
+        const position = start + open + 1;
+        associations = splitTopLevel(body.slice(open + 1, close), ',', source.slice(position, start + close)).map((part, order) => {
+          const syntax = clean.slice(position + part.offset, position + part.offset + part.text.length);
+          let depth = 0, arrow = -1;
+          for (let i = 0; i < syntax.length; i++) {
+            if (syntax[i] === '(') depth++;
+            else if (syntax[i] === ')') depth--;
+            else if (depth === 0 && syntax.slice(i, i + 2) === '=>') { arrow = i; break; }
+          }
+          return { formal: arrow < 0 ? '#' + order : compact(part.text.slice(0, arrow)), actual: compact(part.text.slice(arrow < 0 ? 0 : arrow + 2)), location: location(file, position + part.offset) };
+        });
+        at = close + 1;
+      } else if (!hasGenerics && !match[2] && !match[5] && !ports.has(match[6].toLowerCase())) continue;
+      const endStatement = /\s*;/y; endStatement.lastIndex = at;
+      if (!endStatement.test(body)) continue;
+      instances.push({ label: match[1], entity: match[3] ?? match[6], architecture: match[4], associations, location: location(file, start + (match.index ?? 0)) });
     }
-    return { id: `${header[2]}.${header[1]}`.toLowerCase(), name: header[1], entity: header[2], start, end, location: location(file, start), signals: [...new Map(signals.map(signal => [signal.name.toLowerCase(), signal])).values()], instances };
+    return [{ id: (entity + '.' + name).toLowerCase(), name, entity, start, end, location: location(file, header.nameStart), signals: [...new Map(signals.map(signal => [signal.name.toLowerCase(), signal])).values()], instances }];
   });
   if (architectureCache.size >= 8) architectureCache.clear();
   architectureCache.set(file.uri, { text: file.text, value: result });
   return result;
+}
+
+export function entityUnits(file: SourceFile): Architecture[] {
+  const cached = entityCache.get(file.uri);
+  if (cached?.text === file.text) return cached.value;
+  const clean = maskVhdl(file.text);
+  const headers = designHeaders(clean);
+  const ports = entityPorts(file);
+  const value = headers.flatMap((header, i): Architecture[] => header.kind !== 'entity' ? [] : [{
+    id: header.name.toLowerCase() + '.', name: '', entity: header.name, start: header.start,
+    end: designUnitEnd(clean, header.headerEnd, headers[i + 1]?.start ?? clean.length, 'entity', header.name), location: location(file, header.nameStart),
+    signals: ports.get(header.name.toLowerCase()) ?? [], instances: []
+  }]);
+  if (entityCache.size >= 8) entityCache.clear();
+  entityCache.set(file.uri, { text: file.text, value });
+  return value;
+}
+
+export function designUnits(file: SourceFile): Architecture[] {
+  const architectures = parseArchitectures(file);
+  const implemented = new Set(architectures.map(unit => unit.entity.toLowerCase()));
+  return [...architectures, ...entityUnits(file).filter(unit => !implemented.has(unit.entity.toLowerCase()))];
 }
 
 function assignments(file: SourceFile, architecture: Architecture): Assignment[] {
@@ -214,21 +259,24 @@ function assignments(file: SourceFile, architecture: Architecture): Assignment[]
   return result;
 }
 
-export function buildDashboard(files: SourceFile[], activeUri: string, requestedArchitecture = '', requestedSignal = '', cursorOffset = 0, views: Partial<DashboardViews> = {}): DashboardData {
+export function buildDashboard(files: SourceFile[], activeUri: string, requestedArchitecture = '', requestedSignal = '', cursorOffset = 0, views: Partial<DashboardViews> = {}, resolvedPorts: DesignSymbol[] = []): DashboardData {
   const file = files.find(value => value.uri === activeUri);
   const empty: DashboardData = { file: file?.name ?? '', uri: activeUri, architecture: '', architectures: [], signals: [], selectedSignal: '', connections: { signal: '', connections: [], references: [] }, fsms: [], hierarchy: [] };
   if (!file) return { ...empty, notice: 'Ouvre un fichier VHDL pour explorer son design.' };
-  const architectures = parseArchitectures(file);
-  const selectedArchitecture = architectures.find(value => value.id === requestedArchitecture) ?? architectures.find(value => cursorOffset >= value.start && cursorOffset < value.end) ?? architectures[0];
+  const architectures = designUnits(file);
+  const contains = (unit: Architecture) => cursorOffset >= unit.start && cursorOffset < unit.end;
+  const entityAtCursor = entityUnits(file).find(contains)?.entity.toLowerCase();
+  const selectedArchitecture = architectures.find(value => value.id === requestedArchitecture.toLowerCase()) ?? architectures.find(contains)
+    ?? architectures.find(value => value.entity.toLowerCase() === entityAtCursor) ?? architectures[0];
   if (!selectedArchitecture) return { ...empty, notice: 'Aucune architecture reconnue dans ce fichier. Ouvre le fichier contenant architecture … of … is.' };
   const current = { ...selectedArchitecture, signals: [...selectedArchitecture.signals] };
   // Interface definitions may live in another file. Scope signal matching to this architecture only.
   const interfaces = new Map<string, DesignSymbol[]>();
   for (const source of files) for (const [name, ports] of entityPorts(source)) if (!interfaces.has(name)) interfaces.set(name, ports);
-  if (!current.signals.some(signal => signal.kind === 'port')) current.signals.unshift(...(interfaces.get(current.entity.toLowerCase()) ?? []));
+  if (!current.signals.some(signal => signal.kind === 'port')) current.signals.unshift(...(resolvedPorts.length ? resolvedPorts : interfaces.get(current.entity.toLowerCase()) ?? []));
   const selected = current.signals.find(signal => signal.name.toLowerCase() === requestedSignal.toLowerCase()) ?? current.signals[0];
   const signal = selected?.name ?? '';
-  const writes = views.connections !== false || views.fsm !== false ? assignments(file, selectedArchitecture) : [];
+  const writes = current.name && (views.connections !== false || views.fsm !== false) ? assignments(file, selectedArchitecture) : [];
   const connections: Connection[] = [];
   if (views.connections !== false) for (const instance of current.instances) {
     const ports = interfaces.get(instance.entity.toLowerCase()) ?? [];
@@ -254,10 +302,12 @@ export function buildDashboard(files: SourceFile[], activeUri: string, requested
     if (seenLines.has(at.line)) continue;
     seenLines.add(at.line); references.push({ text: sourceLines[at.line].trim(), location: at });
   }
-  const allArchitectures = views.hierarchy !== false ? files.flatMap(source => parseArchitectures(source).map(architecture => ({ source, architecture }))) : [];
+  const allArchitectures = views.hierarchy !== false ? files.flatMap(source => designUnits(source).map(architecture => ({ source, architecture }))) : [];
   let remaining = 180;
   const descend = (instance: Instance, visited: Set<string>, depth: number): HierarchyNode => {
-    const target = allArchitectures.find(value => value.architecture.entity.toLowerCase() === instance.entity.toLowerCase() && (!instance.architecture || value.architecture.name.toLowerCase() === instance.architecture.toLowerCase()));
+    const matches = allArchitectures.filter(value => value.architecture.entity.toLowerCase() === instance.entity.toLowerCase());
+    const target = matches.find(value => value.architecture.name && (!instance.architecture || value.architecture.name.toLowerCase() === instance.architecture.toLowerCase()))
+      ?? matches.find(value => !value.architecture.name);
     const key = target ? `${target.source.uri}:${target.architecture.id}` : instance.entity.toLowerCase();
     const cycle = visited.has(key);
     const children = target && !cycle && depth < 5 && remaining-- > 0 ? target.architecture.instances.map(child => descend(child, new Set([...visited, key]), depth + 1)) : [];
@@ -267,7 +317,7 @@ export function buildDashboard(files: SourceFile[], activeUri: string, requested
   const enums = views.fsm !== false ? [...enumTypes(file), ...externalFiles.flatMap(enumTypes)] : [];
   const constants = views.fsm !== false ? externalFiles.flatMap(packageConstants) : [];
   let machines: StateMachine[] = [];
-  if (views.fsm !== false) {
+  if (current.name && views.fsm !== false) {
     const signature = JSON.stringify([enums, constants, current.signals]);
     const cached = fsmCache.get(selectedArchitecture);
     if (cached?.signature === signature) machines = cached.machines;
@@ -277,7 +327,7 @@ export function buildDashboard(files: SourceFile[], activeUri: string, requested
     }
   }
   return {
-    ...empty, architecture: current.id, architectures: architectures.map(value => ({ id: value.id, label: `${value.entity} · ${value.name}` })),
+    ...empty, architecture: current.id, architectures: architectures.map(value => ({ id: value.id, label: `${value.entity} · ${value.name || 'entité'}` })),
     signals: current.signals, selectedSignal: signal, connections: { signal, connections, references },
     fsms: machines,
     hierarchy: views.hierarchy !== false ? current.instances.map(instance => descend(instance, new Set([`${file.uri}:${current.id}`]), 0)) : []

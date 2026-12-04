@@ -1,9 +1,9 @@
 import * as vscode from 'vscode';
 import { randomBytes } from 'crypto';
-import { buildDashboard, DashboardData, parseArchitectures, SourceFile, SourceLocation } from './design';
+import { buildDashboard, DashboardData, designUnits, entityUnits, SourceFile, SourceLocation } from './design';
 import { languageForDocument, wordAt } from './hdl';
 import { ProjectIndex } from './project';
-import { ProjectScope } from './projectScope';
+import { isSharedPackage, isVhdlPath, ProjectScope, relativeVhdlPath, sharedPackageGlob, vhdlGlob, workspaceRoot } from './projectScope';
 import { maskVhdl } from './vhdlSyntax';
 
 const choices = [
@@ -58,15 +58,26 @@ export class VhdlExplorer implements vscode.Disposable {
       vscode.window.onDidChangeTextEditorSelection(event => { void this.traceMouseSelection(event).catch(error => this.reportError(error)); }),
       vscode.workspace.onDidChangeTextDocument(event => {
         if (event.document.uri.toString() === this.sourceEditor?.document.uri.toString()) this.schedule();
-        const root = this.workspaceRoot(event.document.uri);
-        if (root && /\/commons\/package\//i.test(event.document.uri.path)) {
+        const root = workspaceRoot(event.document.uri);
+        if (root && isSharedPackage(relativeVhdlPath(root.uri, event.document.uri) ?? '')) {
           this.sharedPackageCache.delete(root.uri.toString());
-          if (this.panel && this.sourceEditor) {
-            this.scope.invalidate(); this.resetProject(); this.schedule();
-          }
         }
+        if (this.panel && isVhdlPath(event.document.uri.path) && root?.uri.toString() === (this.sourceEditor && workspaceRoot(this.sourceEditor.document.uri)?.uri.toString())
+          && event.document.uri.toString() !== this.sourceEditor?.document.uri.toString()) { this.resetProject(); this.schedule(); }
       })
     );
+    const watcher = vscode.workspace.createFileSystemWatcher(vhdlGlob);
+    const refreshFile = (uri: vscode.Uri, inventoryChanged: boolean) => {
+      const source = this.sourceEditor?.document.uri;
+      const root = source && workspaceRoot(source);
+      if (!root || relativeVhdlPath(root.uri, uri) === undefined) return;
+      this.sharedPackageCache.delete(root.uri.toString());
+      if (!this.panel) return;
+      if (inventoryChanged) this.scope.invalidate();
+      this.resetProject(); this.schedule();
+    };
+    this.disposables.push(watcher, watcher.onDidCreate(uri => refreshFile(uri, true)),
+      watcher.onDidDelete(uri => refreshFile(uri, true)), watcher.onDidChange(uri => refreshFile(uri, false)));
   }
 
   private capture(editor?: vscode.TextEditor): boolean {
@@ -76,6 +87,7 @@ export class VhdlExplorer implements vscode.Disposable {
     const changedFile = this.sourceEditor?.document.uri.toString() !== editor.document.uri.toString();
     this.sourceEditor = editor; this.status.show();
     if (changedFile) {
+      this.folderCancellation?.cancel();
       this.selectedArchitecture = '';
       this.selectedSignal = wordAt(editor.document, editor.selection.active) ?? '';
     }
@@ -96,7 +108,7 @@ export class VhdlExplorer implements vscode.Disposable {
     const text = document.getText(), offset = document.offsetAt(selection.start);
     if (maskVhdl(text).slice(offset, offset + name.length).toLowerCase() !== name.toLowerCase()) return;
     const file = { uri: document.uri.toString(), name: vscode.workspace.asRelativePath(document.uri), text };
-    const architectures = parseArchitectures(file);
+    const architectures = designUnits(file);
     const matching = architectures.filter(architecture => architecture.signals.some(signal => signal.name.toLowerCase() === name.toLowerCase()));
     // Entity ports precede their architecture. Resolve their declaration as well
     // as references inside an architecture, without scanning other project files.
@@ -104,10 +116,10 @@ export class VhdlExplorer implements vscode.Disposable {
     const declarations = matching.filter(architecture => architecture.signals.some(signal => signal.name.toLowerCase() === name.toLowerCase() && signal.location.line === selection.start.line));
     const architecture = containing ?? declarations.find(value => value.id === this.selectedArchitecture) ?? declarations[0];
     const symbol = architecture?.signals.find(signal => signal.name.toLowerCase() === name.toLowerCase());
-    if (!architecture || !symbol) return;
+    if (!architecture || (!symbol && !this.current?.signals.some(port => port.name.toLowerCase() === name.toLowerCase() && this.current?.uri === file.uri && this.current.architecture === architecture.id))) return;
     this.capture(editor);
     this.selectedArchitecture = architecture.id;
-    await this.show(symbol.name, document.uri);
+    await this.show(symbol?.name ?? name, document.uri);
     await this.persist();
   }
 
@@ -130,19 +142,12 @@ export class VhdlExplorer implements vscode.Disposable {
 
   private async persist(): Promise<void> { await this.context.workspaceState.update('vhdlExplorer.preferences', this.preferences); }
 
-  private workspaceRoot(resource: vscode.Uri): vscode.WorkspaceFolder | undefined {
-    return [...(vscode.workspace.workspaceFolders ?? [])]
-      .sort((a, b) => b.uri.path.length - a.uri.path.length)
-      .find(root => root.uri.scheme === resource.scheme && root.uri.authority === resource.authority
-        && (resource.path === root.uri.path.replace(/\/$/, '') || resource.path.startsWith(root.uri.path.replace(/\/$/, '') + '/')));
-  }
-
   private async sharedPackageSources(resource: vscode.Uri): Promise<SourceFile[]> {
-    const root = this.workspaceRoot(resource);
+    const root = workspaceRoot(resource);
     if (!root) return [];
     const key = root.uri.toString(), cached = this.sharedPackageCache.get(key);
     if (cached) return cached;
-    const uris = await vscode.workspace.findFiles(new vscode.RelativePattern(root, 'commons/package/**/*.{vhd,vhdl,VHD,VHDL}'));
+    const uris = await vscode.workspace.findFiles(new vscode.RelativePattern(root, sharedPackageGlob));
     const files = await Promise.all(uris.map(async uri => {
       try {
         const openDocument = vscode.workspace.textDocuments.find(document => document.uri.toString() === uri.toString());
@@ -174,13 +179,13 @@ export class VhdlExplorer implements vscode.Disposable {
       await this.show(undefined, document.uri); return;
     }
     const file = { uri: document.uri.toString(), name: vscode.workspace.asRelativePath(document.uri), text: document.getText() };
-    const architectures = parseArchitectures(file);
+    const architectures = designUnits(file);
     const matching = architectures.filter(architecture => architecture.signals.some(signal => signal.name.toLowerCase() === name.toLowerCase()));
     const atCursor = document.offsetAt(selection.active);
     const architecture = matching.find(value => atCursor >= value.start && atCursor < value.end) ?? matching.find(value => value.id === this.selectedArchitecture) ?? matching[0];
     const symbol = architecture?.signals.find(signal => signal.name.toLowerCase() === name.toLowerCase());
     if (architecture && symbol) this.selectedArchitecture = architecture.id;
-    await this.show(symbol?.name, document.uri);
+    await this.show(symbol?.name ?? name, document.uri);
   }
 
   async show(signal?: string, resource?: vscode.Uri): Promise<void> {
@@ -229,22 +234,25 @@ export class VhdlExplorer implements vscode.Disposable {
       const sources = source ? [source, ...shared] : [];
       this.sourceUris = new Set(sources.map(source => source.uri));
       this.current = buildDashboard(sources, source?.uri ?? '', this.selectedArchitecture, this.selectedSignal, offset, this.preferences.views);
-      this.selectedSignal = this.current.selectedSignal;
       if (this.projectLinks?.uri === this.current.uri && this.projectLinks.architecture === this.current.architecture && this.projectLinks.signal === this.current.selectedSignal) this.projectLinks.sourceUris.forEach(uri => this.sourceUris.add(uri));
+      const resolveInterface = source && this.current.architecture && (this.preferences.views.signals || this.preferences.views.connections)
+        && !this.current.signals.some(symbol => symbol.kind === 'port')
+        && !entityUnits(source).some(unit => this.current?.architecture.startsWith(unit.id));
       const searchProject = this.preferences.views.connections && !this.projectPaused && Boolean(source && this.current.architecture);
       await panel.webview.postMessage({ type: 'model', data: this.current, preferences: this.preferences, includeGenerated: this.includeGenerated, projectStatus: !this.preferences.views.connections ? 'disabled' : this.projectPaused ? 'paused' : searchProject ? 'loading' : 'idle' });
-      if (searchProject) void this.refreshProject(revision);
+      if (searchProject || (resolveInterface && !this.projectPaused)) void this.refreshProject(revision, resolveInterface ? sources : undefined);
     } catch (error) { if (revision === this.revision) this.reportError(error); }
   }
 
-  private async refreshProject(revision = this.revision): Promise<void> {
-    if (!this.preferences.views.connections || this.projectPaused) return;
+  private async refreshProject(revision = this.revision, resolveInterface?: SourceFile[]): Promise<void> {
+    if ((!this.preferences.views.connections && !resolveInterface) || this.projectPaused) return;
     this.projectCancellation?.cancel(); this.projectCancellation?.dispose();
     const cancellation = new vscode.CancellationTokenSource(); this.projectCancellation = cancellation;
-    const editor = this.sourceEditor, current = this.current, panel = this.panel;
+    const editor = this.sourceEditor, panel = this.panel;
+    let current = this.current;
     if (!editor || !current?.architecture || !panel) return;
     const source = { uri: editor.document.uri.toString(), name: vscode.workspace.asRelativePath(editor.document.uri), text: editor.document.getText() };
-    const isCurrent = () => !cancellation.token.isCancellationRequested && this.preferences.views.connections && !this.projectPaused && panel === this.panel && revision === this.revision;
+    const isCurrent = () => !cancellation.token.isCancellationRequested && !this.projectPaused && panel === this.panel && revision === this.revision;
     const progress = (message: string) => { if (isCurrent()) void panel.webview.postMessage({ type: 'projectProgress', message }); };
     try {
       progress('Détection des dossiers VHDL…');
@@ -253,6 +261,16 @@ export class VhdlExplorer implements vscode.Disposable {
       await panel.webview.postMessage({ type: 'folders', folders: this.scope.folders });
       if (!isCurrent()) return;
       this.project.setScope(this.scope.selection);
+      if (resolveInterface) {
+        const ports = await this.project.resolvePorts(source, current.architecture, cancellation.token, progress);
+        if (!isCurrent()) return;
+        if (ports.length) {
+          current = this.current = buildDashboard(resolveInterface, source.uri, current.architecture, this.selectedSignal, 0, this.preferences.views, ports);
+          ports.forEach(port => this.sourceUris.add(port.location.uri));
+          await panel.webview.postMessage({ type: 'model', data: current, preferences: this.preferences, includeGenerated: this.includeGenerated, projectStatus: this.preferences.views.connections ? 'loading' : 'disabled' });
+        }
+      }
+      if (!isCurrent() || !this.preferences.views.connections) return;
       const data = await this.project.inspect(source, current.architecture, current.selectedSignal, this.includeGenerated, cancellation.token, progress, this.preferences.views.hierarchy);
       if (!isCurrent()) return;
       this.projectLinks = data;
@@ -321,7 +339,7 @@ export class VhdlExplorer implements vscode.Disposable {
       if (this.includeGenerated !== includeGenerated || value.reload === true) { this.scope.invalidate(); this.resetProject(); }
       this.includeGenerated = includeGenerated;
       await this.context.workspaceState.update('vhdlExplorer.includeGenerated', this.includeGenerated);
-      await this.refreshProject();
+      await this.refresh();
     } else if (value.type === 'cancelProject') {
       this.projectPaused = true; this.projectCancellation?.cancel();
       await this.panel?.webview.postMessage({ type: 'projectError', projectStatus: 'paused', message: 'Recherche arrêtée. Les vues du fichier actif restent disponibles.' });

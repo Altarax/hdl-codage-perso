@@ -89,10 +89,11 @@
   function renderFolders(folders, error) {
     const list = $('folder-list');
     if (folders) { projectFolders = folders; foldersLoaded = true; }
-    const signature = JSON.stringify(projectFolders.map(folder => [folder.id, folder.label]));
+    const signature = JSON.stringify(projectFolders.map(folder => [folder.id, folder.label, folder.depth]));
     if (list.dataset.folders !== signature) {
       list.replaceChildren(...projectFolders.map(folder => {
         const label = el('label');
+        label.style.paddingInlineStart = (8 + 14 * (folder.depth || 0)) + 'px';
         const input = el('input'); input.type = 'checkbox'; input.dataset.folder = folder.id; input.setAttribute('aria-label', folder.label);
         input.disabled = folder.alwaysIncluded === true;
         if (input.disabled) input.title = 'Toujours inclus';
@@ -101,8 +102,12 @@
       list.dataset.folders = signature;
     }
     const byId = new Map(projectFolders.map(folder => [folder.id, folder]));
-    list.querySelectorAll('[data-folder]').forEach(input => { input.checked = byId.get(input.dataset.folder)?.enabled === true; });
-    $('folder-count').textContent = projectFolders.length ? `${projectFolders.filter(folder => folder.enabled).length} / ${projectFolders.length}` : '';
+    list.querySelectorAll('[data-folder]').forEach(input => {
+      input.checked = byId.get(input.dataset.folder)?.enabled === true;
+      input.indeterminate = byId.get(input.dataset.folder)?.mixed === true;
+    });
+    const enabled = projectFolders.filter(folder => folder.enabled && !folder.mixed).length;
+    $('folder-count').textContent = projectFolders.length ? `${enabled} / ${projectFolders.length}` : '';
     $('folder-actions').hidden = !projectFolders.length;
     $('folder-status').hidden = Boolean(projectFolders.length) && !error;
     $('folder-status').textContent = error || (foldersLoaded ? 'Aucun dossier contenant du VHDL.' : 'Détection des dossiers…');
@@ -111,11 +116,8 @@
     updates = updates.filter(update => !projectFolders.find(folder => folder.id === update.id)?.alwaysIncluded);
     if (!updates.length) return;
     const changes = new Map(updates.map(folder => [folder.id, folder.enabled]));
-    projectFolders = projectFolders.map(folder => changes.has(folder.id) ? { ...folder, enabled: changes.get(folder.id) } : folder);
+    projectFolders = projectFolders.map(folder => changes.has(folder.id) ? { ...folder, enabled: changes.get(folder.id), mixed: false } : folder);
     renderFolders(projectFolders);
-    projectModel = undefined; connectionRenderKey = '';
-    if (prefs.views.connections) setProjectStatus('loading');
-    renderVisible();
     send({ type: 'folderSelection', folders: updates });
   }
   function applyViews() {
@@ -143,7 +145,7 @@
     $('connection-expand').hidden = !split; $('fsm-expand').hidden = !split;
     const hasFile = Boolean(model?.architecture);
     $('context-bar').hidden = !hasFile || !isVisible('connections');
-    $('folder-scope-bar').hidden = !hasFile || !isVisible('connections');
+    $('folder-scope-bar').hidden = !hasFile || !['connections', 'hierarchy', 'signals'].some(isVisible);
     updateProjectControls();
     if (loading && !hasFile) {
       $('panels').hidden = true; $('empty').hidden = false;
@@ -523,10 +525,11 @@
   $('project-folders').addEventListener('toggle', () => { if ($('project-folders').open) send({ type: 'folders' }); });
   $('folder-list').addEventListener('change', event => {
     const input = event.target.closest('[data-folder]');
-    if (input) changeFolders([{ id: input.dataset.folder, enabled: input.checked }]);
+    if (input) changeFolders([{ id: input.dataset.folder, enabled: input.checked || projectFolders.some(folder => folder.id === input.dataset.folder && folder.mixed) }]);
   });
-  $('folders-all').addEventListener('click', () => changeFolders(projectFolders.filter(folder => !folder.enabled).map(folder => ({ id: folder.id, enabled: true }))));
-  $('folders-none').addEventListener('click', () => changeFolders(projectFolders.filter(folder => folder.enabled && !folder.alwaysIncluded).map(folder => ({ id: folder.id, enabled: false }))));
+  const setAllFolders = enabled => changeFolders(projectFolders.filter(folder => !folder.depth).map(folder => ({ id: folder.id, enabled })));
+  $('folders-all').addEventListener('click', () => setAllFolders(true));
+  $('folders-none').addEventListener('click', () => setAllFolders(false));
   $('connection-expand').addEventListener('click', () => present('connections', 'single'));
   $('fsm-expand').addEventListener('click', () => present('fsm', 'single'));
   document.querySelectorAll('[data-tab]').forEach(tab => tab.addEventListener('click', () => present(tab.dataset.tab)));

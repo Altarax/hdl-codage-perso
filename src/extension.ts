@@ -1,6 +1,6 @@
 import * as vscode from 'vscode';
 import { collectDeclarations, HdlDeclaration, languageForDocument, maskCommentsAndStrings, wordAt } from './hdl';
-import { buildDashboard, DesignSymbol, packageConstants, parseArchitectures, PackageConstant, SourceFile } from './design';
+import { buildDashboard, designUnits, packageConstants, parseArchitectures, PackageConstant, SourceFile } from './design';
 import { lintDocument } from './linter';
 import { VhdlExplorer } from './explorer';
 
@@ -47,7 +47,7 @@ function snapshot(document: vscode.TextDocument): DocumentSnapshot {
   const value = {
     version: document.version,
     clean: maskCommentsAndStrings(text),
-    declarations: collectDeclarations(text)
+    declarations: collectDeclarations(text, document.uri.toString())
   };
   snapshots.set(document, value);
   return value;
@@ -101,8 +101,7 @@ function symbolInformation(document: vscode.TextDocument, declaration: HdlDeclar
 }
 
 function languageSelector(): vscode.DocumentSelector {
-  const extensions = ['vhd', 'vhdl'];
-  return extensions.map(ext => ({ scheme: 'file', pattern: `**/*.${ext}` }));
+  return [{ language: 'vhdl' }, { pattern: '**/*.{[vV][hH][dD],[vV][hH][dD][lL]}' }];
 }
 
 function declarationLocations(document: vscode.TextDocument, name: string): vscode.Location[] {
@@ -210,7 +209,7 @@ export function activate(context: vscode.ExtensionContext): void {
       const range = document.getWordRangeAtPosition(position, /[a-zA-Z_$][\w$]*/);
       if (!range || snapshot(document).clean.slice(document.offsetAt(range.start), document.offsetAt(range.end)).toLowerCase() !== name.toLowerCase()) return undefined;
       const file: SourceFile = { uri: document.uri.toString(), name: vscode.workspace.asRelativePath(document.uri), text: document.getText() };
-      const architectures = parseArchitectures(file);
+      const architectures = designUnits(file);
       const matches = architectures.filter(architecture => architecture.signals.some(signal => signal.name.toLowerCase() === name.toLowerCase()));
       const offset = document.offsetAt(position);
       const architecture = matches.find(value => offset >= value.start && offset < value.end) ?? matches[0];

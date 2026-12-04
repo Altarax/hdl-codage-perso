@@ -1,6 +1,6 @@
 import * as vscode from 'vscode';
-import { Architecture, buildDashboard, DesignSymbol, entityPorts, HierarchyNode, Instance, packageConstants, PackageConstant, parseArchitectures, SourceFile, SourceLocation } from './design';
-import { maskVhdl } from './vhdlSyntax';
+import { Architecture, buildDashboard, DesignSymbol, entityPorts, entityUnits, HierarchyNode, Instance, packageConstants, PackageConstant, parseArchitectures, SourceFile, SourceLocation } from './design';
+import { designHeaders, maskVhdl } from './vhdlSyntax';
 import { sourcePaths, TraceNode, TraceEdge, TracePath, wireSource } from './trace';
 import { isTestbenchName, ProjectSelection } from './projectScope';
 
@@ -14,6 +14,13 @@ const identifiers = (text: string) => [...maskVhdl(text).matchAll(/[a-z][\w]*/gi
 const cancelled = (token: vscode.CancellationToken) => { if (token.isCancellationRequested) throw new vscode.CancellationError(); };
 const sourceOrder = (a: FileRecord, b: FileRecord) => Number(/\.gen|\.cache|\.runs|\.sim|ipshared|netlist/i.test(a.uri.toString())) - Number(/\.gen|\.cache|\.runs|\.sim|ipshared|netlist/i.test(b.uri.toString())) || a.uri.toString().localeCompare(b.uri.toString());
 
+function catalogueRecord(uri: vscode.Uri, text: string): FileRecord {
+  const clean = maskVhdl(text);
+  const entities = new Set(designHeaders(clean).flatMap(unit => unit.kind === 'entity' ? [unit.name.toLowerCase()] : unit.kind === 'architecture' ? [unit.entity!.toLowerCase()] : []));
+  const references = new Set([...clean.matchAll(/\b[a-z]\w*\s*:\s*(?:entity\s+(?:[a-z]\w*\s*\.\s*)?([a-z]\w*)|(?:component\s+)?([a-z]\w*))/gi)].map(match => (match[1] ?? match[2]).toLowerCase()));
+  return { uri, entities, references };
+}
+
 /** Catalogue used by the Connections view. It never opens documents or computes FSMs. */
 export class ProjectIndex {
   private files: readonly vscode.Uri[] = [];
@@ -26,7 +33,7 @@ export class ProjectIndex {
   private readonly partialRecords = new Map<string, FileRecord>();
   private readonly units = new Map<string, Unit[]>();
   private readonly parentCache = new Map<string, Array<{ unit: Unit; instance: Instance }>>();
-  private readonly interfaces = new Map<string, Map<string, { file: SourceFile; ports: DesignSymbol[] }>>();
+  private readonly interfaces = new Map<string, Map<string, { file: SourceFile; entity: Architecture }>>();
   private source?: SourceFile;
   private scanned = 0;
   private readonly failures = new Set<string>();
@@ -56,14 +63,11 @@ export class ProjectIndex {
           const openDocument = vscode.workspace.textDocuments.find(document => document.uri.toString() === uri.toString());
           const text = uri.toString() === this.source?.uri ? this.source.text : openDocument?.getText() ?? Buffer.from(await vscode.workspace.fs.readFile(uri)).toString('utf8');
           cancelled(token);
-          const clean = maskVhdl(text);
           if (this.sharedFileUris.has(uri.toString())) {
             const file = { uri: uri.toString(), name: vscode.workspace.asRelativePath(uri), text };
             for (const constant of packageConstants(file)) if (!this.sharedConstants.has(constant.name.toLowerCase())) this.sharedConstants.set(constant.name.toLowerCase(), constant);
           }
-          const entities = new Set([...clean.matchAll(/\bentity\s+([a-z][\w]*)\s+is\b|\barchitecture\s+[a-z][\w]*\s+of\s+([a-z][\w]*)\s+is\b/gi)].map(match => (match[1] ?? match[2]).toLowerCase()));
-          const references = new Set([...clean.matchAll(/\b[a-z][\w]*\s*:\s*(?:entity\s+(?:[a-z][\w]*\s*\.\s*)?([a-z][\w]*)|(?:component\s+)?([a-z][\w]*))/gi)].map(match => (match[1] ?? match[2]).toLowerCase()));
-          const record = { uri, entities, references };
+          const record = catalogueRecord(uri, text);
           this.partialRecords.set(uri.toString(), record); records.push(record);
         } catch (error) { cancelled(token); this.failures.add(vscode.workspace.asRelativePath(uri)); }
       }));
@@ -79,35 +83,40 @@ export class ProjectIndex {
     if (key !== this.source?.uri && !this.allowedFiles.has(key)) return [];
     if (cached) return cached;
     try {
-      const file = key === this.source?.uri ? this.source : { uri: key, name: vscode.workspace.asRelativePath(uri), text: Buffer.from(await vscode.workspace.fs.readFile(uri)).toString('utf8') };
+      const openDocument = vscode.workspace.textDocuments.find(document => document.uri.toString() === key);
+      const file = key === this.source?.uri ? this.source : { uri: key, name: vscode.workspace.asRelativePath(uri), text: openDocument?.getText() ?? Buffer.from(await vscode.workspace.fs.readFile(uri)).toString('utf8') };
       cancelled(token);
-      const ports = entityPorts(file);
-      const clean = maskVhdl(file.text);
-      for (const [name, fields] of ports) {
-        if (!this.allowedFiles.has(key) || (!this.includeTestbench && isTestbenchName(name))) continue;
-        if (!new RegExp(`\\bentity\\s+${name}\\s+is\\b`, 'i').test(clean)) continue;
+      const entities = entityUnits(file);
+      for (const entity of entities) {
+        const name = entity.entity.toLowerCase();
+        if (key !== this.source?.uri && (!this.allowedFiles.has(key) || (!this.includeTestbench && isTestbenchName(name)))) continue;
         if (!this.interfaces.has(name)) this.interfaces.set(name, new Map());
-        this.interfaces.get(name)!.set(key, { file, ports: fields });
+        this.interfaces.get(name)!.set(key, { file, entity });
       }
-      const result = parseArchitectures(file).filter(architecture => key === this.source?.uri || this.includeTestbench || !isTestbenchName(architecture.entity)).map(architecture => ({ file, architecture, ports: ports.get(architecture.entity.toLowerCase()) ?? [] }));
+      const result = [...parseArchitectures(file), ...entities].filter(architecture => key === this.source?.uri || this.includeTestbench || !isTestbenchName(architecture.entity))
+        .map(architecture => ({ file, architecture, ports: architecture.signals.filter(symbol => symbol.kind === 'port') }));
       this.units.set(key, result); return result;
     } catch (error) { cancelled(token); this.failures.add(vscode.workspace.asRelativePath(uri)); return []; }
   }
 
   private async definitions(entity: string, architecture: string | undefined, token: vscode.CancellationToken): Promise<Unit[]> {
     if (!this.includeTestbench && isTestbenchName(entity)) return [];
-    const result: Unit[] = [];
+    const result: Unit[] = [], interfacesOnly: Unit[] = [];
     const candidates = (this.records ?? []).filter(record => record.entities.has(entity.toLowerCase())).sort(sourceOrder);
     if (this.source && this.allowedFiles.has(this.source.uri) && !candidates.some(record => record.uri.toString() === this.source!.uri)) candidates.unshift({ uri: vscode.Uri.parse(this.source.uri), entities: new Set(), references: new Set() });
-    for (const record of candidates) result.push(...(await this.fileUnits(record.uri, token)).filter(unit => unit.architecture.entity.toLowerCase() === entity.toLowerCase() && (!architecture || unit.architecture.name.toLowerCase() === architecture.toLowerCase())));
+    for (const record of candidates) for (const unit of await this.fileUnits(record.uri, token)) {
+      if (unit.architecture.entity.toLowerCase() !== entity.toLowerCase()) continue;
+      if (!unit.architecture.name) interfacesOnly.push(unit);
+      else if (!architecture || unit.architecture.name.toLowerCase() === architecture.toLowerCase()) result.push(unit);
+    }
     for (const unit of result) if (!unit.ports.length) {
-      const interfaces = [...(this.interfaces.get(entity.toLowerCase())?.values() ?? [])].filter(value => value.ports.length);
+      const interfaces = [...(this.interfaces.get(entity.toLowerCase())?.values() ?? [])];
       if (interfaces.length === 1) {
-        unit.ports = interfaces[0].ports;
+        unit.ports = interfaces[0].entity.signals;
         unit.architecture = { ...unit.architecture, signals: [...unit.ports, ...unit.architecture.signals] };
       }
     }
-    return result;
+    return result.length ? result : interfacesOnly;
   }
 
   private async parents(entity: string, token: vscode.CancellationToken): Promise<Array<{ unit: Unit; instance: Instance }>> {
@@ -123,7 +132,7 @@ export class ProjectIndex {
     this.parentCache.set(key, result); return result;
   }
 
-  async inspect(source: SourceFile, architectureId: string, signalName: string, includeGenerated: boolean, token: vscode.CancellationToken, progress: (message: string) => void, includeHierarchy = true): Promise<ProjectData> {
+  private setSource(source: SourceFile): void {
     if (this.source?.uri !== source.uri || this.source.text !== source.text) {
       this.units.delete(source.uri); if (this.source) this.units.delete(this.source.uri);
       this.partialRecords.delete(source.uri);
@@ -131,13 +140,24 @@ export class ProjectIndex {
       this.parentCache.clear();
       // The current editor buffer supersedes catalogue hints for this file.
       if (this.records && this.allowedFiles.has(source.uri)) {
-        const clean = maskVhdl(source.text);
-        const entities = new Set([...clean.matchAll(/\bentity\s+([a-z][\w]*)\s+is\b|\barchitecture\s+[a-z][\w]*\s+of\s+([a-z][\w]*)\s+is\b/gi)].map(match => (match[1] ?? match[2]).toLowerCase()));
-        const references = new Set([...clean.matchAll(/\b[a-z][\w]*\s*:\s*(?:entity\s+(?:[a-z][\w]*\s*\.\s*)?([a-z][\w]*)|(?:component\s+)?([a-z][\w]*))/gi)].map(match => (match[1] ?? match[2]).toLowerCase()));
-        this.records = [...this.records.filter(record => record.uri.toString() !== source.uri), { uri: vscode.Uri.parse(source.uri), entities, references }];
+        this.records = [...this.records.filter(record => record.uri.toString() !== source.uri), catalogueRecord(vscode.Uri.parse(source.uri), source.text)];
       }
     }
     this.source = source;
+  }
+
+  async resolvePorts(source: SourceFile, architectureId: string, token: vscode.CancellationToken, progress: (message: string) => void): Promise<DesignSymbol[]> {
+    this.setSource(source);
+    await this.discover(token, progress);
+    const units = await this.fileUnits(vscode.Uri.parse(source.uri), token);
+    const root = units.find(unit => unit.architecture.id === architectureId);
+    if (!root) return [];
+    const definitions = await this.definitions(root.architecture.entity, root.architecture.name, token);
+    return (definitions.find(unit => unit.file.uri === source.uri) ?? root).ports;
+  }
+
+  async inspect(source: SourceFile, architectureId: string, signalName: string, includeGenerated: boolean, token: vscode.CancellationToken, progress: (message: string) => void, includeHierarchy = true): Promise<ProjectData> {
+    this.setSource(source);
     await this.discover(token, progress); cancelled(token);
     const notices = new Set<string>();
     if (!vscode.workspace.workspaceFolders?.length) notices.add('Ouvre le dossier du projet dans VS Code pour retrouver les fichiers parents et enfants.');
@@ -145,8 +165,10 @@ export class ProjectIndex {
     let root = (await this.fileUnits(vscode.Uri.parse(source.uri), token)).find(unit => unit.architecture.id === architectureId);
     const data: ProjectData = { uri: source.uri, architecture: architectureId, signal: signalName, root: '', nodes: [], edges: [], paths: [], parents: [], children: [], notices: [], fileCount: this.scanned, sourceUris: [] };
     if (!root) return { ...data, notices: ['Architecture active introuvable.'] };
-    root = (await this.definitions(root.architecture.entity, root.architecture.name, token)).find(unit => unit.file.uri === source.uri) ?? root;
-    const loaded = new Set<string>([source.uri]);
+    const definitions = await this.definitions(root.architecture.entity, root.architecture.name || undefined, token);
+    root = definitions.find(unit => unit.file.uri === source.uri && unit.architecture.name)
+      ?? (!root.architecture.name && definitions.length === 1 ? definitions[0] : root);
+    const loaded = new Set<string>([source.uri, root.file.uri]);
     let hierarchyBudget = 180;
     const descendants = async (unit: Unit, path: Set<string>, depth: number): Promise<HierarchyNode[]> => {
       const nodes: HierarchyNode[] = [];
@@ -159,7 +181,12 @@ export class ProjectIndex {
           loaded.add(target.file.uri);
           const key = `${target.file.uri}:${target.architecture.id}`, cycle = path.has(key);
           if (targets.length > 1) notices.add(`Plusieurs définitions de ${instance.entity} : chaque candidat est affiché avec son fichier.`);
-          nodes.push({ label: instance.label, entity: instance.entity, location: instance.location, definition: target.architecture.location, file: target.file.name, cycle, children: !cycle && depth < 4 ? await descendants(target, new Set([...path, key]), depth + 1) : [] });
+          const interfaces = this.interfaces.get(target.architecture.entity.toLowerCase());
+          const definition = interfaces?.get(target.file.uri) ?? (interfaces?.size === 1 ? interfaces.values().next().value : undefined);
+          if (definition) loaded.add(definition.file.uri);
+          nodes.push({ label: instance.label, entity: instance.entity, location: instance.location,
+            definition: definition?.entity.location ?? target.architecture.location, file: definition?.file.name ?? target.file.name,
+            cycle, children: !cycle && depth < 4 ? await descendants(target, new Set([...path, key]), depth + 1) : [] });
           if (depth >= 4 && target.architecture.instances.length) notices.add('Hiérarchie arrêtée à cinq niveaux. Clique sur une entité pour continuer.');
         }
       }
@@ -168,7 +195,7 @@ export class ProjectIndex {
     progress('Résolution des parents et des instances…');
     if (includeHierarchy) data.children = await descendants(root, new Set([`${source.uri}:${root.architecture.id}`]), 0);
     for (const { unit, instance } of await this.parents(root.architecture.entity, token)) {
-      if (instance.architecture && instance.architecture.toLowerCase() !== root.architecture.name.toLowerCase()) continue;
+      if (instance.architecture && root.architecture.name && instance.architecture.toLowerCase() !== root.architecture.name.toLowerCase()) continue;
       loaded.add(unit.file.uri);
       data.parents.push({ label: `${unit.architecture.entity}.${instance.label}`, entity: unit.architecture.entity, location: instance.location, definition: unit.architecture.location, file: unit.file.name, children: [] });
     }
@@ -266,7 +293,7 @@ export class ProjectIndex {
         const binding = current.bindings.at(-1);
         const bound = binding?.child === unitKey(current.unit);
         const callers = (bound ? [{ unit: binding!.parent, instance: binding!.instance }] : await this.parents(current.unit.architecture.entity, token))
-          .filter(({ instance }) => !instance.architecture || instance.architecture.toLowerCase() === current.unit.architecture.name.toLowerCase());
+          .filter(({ instance }) => !instance.architecture || !current.unit.architecture.name || instance.architecture.toLowerCase() === current.unit.architecture.name.toLowerCase());
         let found = false;
         for (const { unit, instance } of callers) {
           if (nodes.size >= 180) break;

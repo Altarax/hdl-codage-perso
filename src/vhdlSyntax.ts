@@ -13,7 +13,8 @@ export function maskVhdl(source: string, strings = true): string {
       if (c === '*' && next === '/') { chars[++i] = ' '; mode = 'code'; }
     } else if (mode === 'string') {
       if (strings) blank();
-      if (c === '"') {
+      if (c === '\r' || c === '\n') mode = 'code';
+      else if (c === '"') {
         if (next === '"') { if (strings) chars[i + 1] = ' '; i++; }
         else mode = 'code';
       }
@@ -24,7 +25,7 @@ export function maskVhdl(source: string, strings = true): string {
     } else if (c === '"') {
       if (strings) chars[i] = ' ';
       mode = 'string';
-    } else if (c === "'" && source[i + 2] === "'") {
+    } else if (c === "'" && source[i + 2] === "'" && !(next === '(' && /[\w)]/.test(source[i - 1] ?? ''))) {
       // A character literal; attributes such as state'event remain visible.
       if (strings) chars[i] = chars[i + 1] = chars[i + 2] = ' ';
       i += 2;
@@ -42,12 +43,12 @@ export function matchingParen(text: string, open: number): number {
   return -1;
 }
 
-export function splitTopLevel(text: string, separator: string): Array<{ text: string; offset: number }> {
+export function splitTopLevel(text: string, separator: string, source = text): Array<{ text: string; offset: number }> {
   const result: Array<{ text: string; offset: number }> = [];
   let depth = 0;
   let start = 0;
   const push = (end: number) => {
-    const raw = text.slice(start, end);
+    const raw = source.slice(start, end);
     const leading = raw.length - raw.trimStart().length;
     if (raw.trim()) result.push({ text: raw.trim(), offset: start + leading });
     start = end + 1;
@@ -65,4 +66,15 @@ export function lineAt(text: string, offset: number): number {
   let line = 0;
   for (let i = 0; i < Math.min(offset, text.length); i++) if (text.charCodeAt(i) === 10) line++;
   return line;
+}
+
+/** Design-unit headers from masked source. Require "is" to reject instantiations and bindings. */
+export function designHeaders(clean: string): Array<{ kind: string; name: string; entity?: string; start: number; headerEnd: number; nameStart: number }> {
+  const headers = /\b(?:(entity|context|package(?:\s+body)?)\s+([a-z]\w*)\s+is\b(?!\s+new\b)|(architecture|configuration)\s+([a-z]\w*)\s+of\s+([a-z]\w*)\s+is\b)/gi;
+  return [...clean.matchAll(headers)].map(match => {
+    const start = match.index ?? 0;
+    const kind = (match[1] ?? match[3]).toLowerCase().replace(/\s+/g, ' ');
+    const name = match[2] ?? match[4];
+    return { kind, name, entity: match[5], start, headerEnd: start + match[0].length, nameStart: start + /^\S+(?:\s+body\b)?\s+/i.exec(match[0])![0].length };
+  });
 }

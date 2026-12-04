@@ -2,7 +2,7 @@
   "name": "hdl-codage-perso",
   "displayName": "VHDL Codage Perso",
   "description": "Explorateur VHDL : connexions des signaux, FSM, hiérarchie et ports dans des vues sélectionnables.",
-  "version": "0.8.9",
+  "version": "0.9.0",
   "publisher": "local-personal",
   "license": "UNLICENSED",
   "private": true,
@@ -18,6 +18,22 @@
   ],
   "main": "./out/extension.js",
   "contributes": {
+    "languages": [
+      {
+        "id": "vhdl",
+        "aliases": ["VHDL", "vhdl"],
+        "extensions": [".vhd", ".vhdl", ".VHD", ".VHDL"],
+        "filenamePatterns": ["*.[vV][hH][dD]", "*.[vV][hH][dD][lL]"],
+        "configuration": "./syntaxes/vhdl-language-configuration.json"
+      }
+    ],
+    "grammars": [
+      {
+        "language": "vhdl",
+        "scopeName": "source.vhdl",
+        "path": "./syntaxes/vhdl.tmLanguage.json"
+      }
+    ],
     "commands": [
       {
         "command": "hdlCodagePerso.lintActiveFile",
@@ -50,14 +66,14 @@
       {
         "command": "hdlCodagePerso.traceSignal",
         "key": "ctrl+alt+v",
-        "when": "editorTextFocus && (resourceExtname == .vhd || resourceExtname == .vhdl)"
+        "when": "editorTextFocus && (editorLangId == vhdl || resourceExtname =~ /\\.(vhd|vhdl)$/i)"
       }
     ],
     "menus": {
       "editor/context": [
         {
           "command": "hdlCodagePerso.traceSignal",
-          "when": "resourceExtname == .vhd || resourceExtname == .vhdl",
+          "when": "editorLangId == vhdl || resourceExtname =~ /\\.(vhd|vhdl)$/i",
           "group": "navigation"
         },
         {

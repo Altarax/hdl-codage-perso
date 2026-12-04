@@ -4,7 +4,7 @@ Extension personnelle VS Code pour explorer le fichier VHDL actif (`.vhd` / `.vh
 
 ## Accéder aux vues
 
-1. Ouvrir un fichier VHDL contenant une architecture dans VS Code.
+1. Ouvrir un fichier VHDL dans VS Code. L’extension fournit la coloration de l’éditeur pour les fichiers VHDL, avec les couleurs du thème actif.
 2. Cliquer sur le bouton **circuit imprimé** dans la barre supérieure de l’éditeur, à droite des onglets. Son intitulé est **VHDL Codage Perso: Ouvrir l’explorateur**. Le panneau s’ouvre directement à côté du code.
 3. Utiliser les onglets **Connexions**, **FSM**, **Hiérarchie** et **Ports et signaux**. Le menu **Vues** permet de cocher les vues disponibles et de choisir leur disposition.
 
@@ -59,15 +59,15 @@ Le thème différencie le fond du diagramme, les états et la sélection, avec d
 2. Ouvrir l’explorateur avec **Connexions** cochée, puis choisir le signal ou le port. La recherche est automatique et le fichier actif reste visible pendant le chargement.
 3. Le trajet apparaît dans le graphe. Si plusieurs contextes ou définitions sont possibles, **Origine possible** permet de choisir un seul trajet à la fois. Les chemins des fichiers et les associations permettent de distinguer les candidats.
 4. Déplier **Chemin dans le projet** pour lire les étapes du trajet et ouvrir chaque fichier. Cette section est repliable ; son état est conservé par la webview.
-5. Décocher **Connexions** annule la recherche et empêche toute nouvelle recherche automatique. Recocher la case la relance. **Arrêter** suspend la recherche. **Options → Actualiser les connexions** permet de la reprendre ou de reconstruire le catalogue.
+5. Décocher **Connexions** arrête le traçage automatique. Recocher la case le relance. **Arrêter** suspend la recherche. **Options → Actualiser les connexions** permet de la reprendre ou de reconstruire le catalogue.
 
-La recherche suit automatiquement le dossier maître du fichier actif : un fichier sous `modules/...` lance le catalogue dans tout `modules/`, et un fichier sous `testbench/...` le lance dans tout `testbench/`. Les fichiers `tb_*` et `*_tb` restent exclus de la recherche `modules/`; dans le contexte `testbench/`, ils sont inclus afin que les bancs de test puissent retrouver leurs propres modules. Le menu **Dossiers du projet** permet de suspendre la racine maître à la volée.
+Le menu **Dossiers du projet** liste les dossiers contenant du VHDL, y compris les sous-dossiers. Cocher un dossier parent sélectionne toute sa branche. Les cases imbriquées permettent de choisir un périmètre plus précis. Les fichiers directement à la racine se sélectionnent ensemble. Par défaut, la première branche du fichier actif est cochée, quel que soit son nom. Les choix sont mémorisés dans l’espace de travail.
 
 Les fichiers VHDL sous `commons/package/` à la racine du projet sont toujours ajoutés au contexte, indépendamment du dossier maître et de la case **Connexions**. Les types énumérés et constantes déclarés dans ces packages peuvent ainsi aider à interpréter les valeurs de l’architecture active. Cette racine est affichée comme toujours incluse dans le menu des dossiers.
 
-Une modification de la racine maître annule la recherche en cours, retire les anciens chemins et relance le traçage dans cette racine. Les fichiers hors de `modules/`, `testbench/` et `commons/package/` ne sont pas ajoutés au catalogue, aux parents ou aux définitions de la hiérarchie. Si l’éditeur actif n’est pas sous `modules/` ou `testbench/`, seule la racine `commons/package/` est ajoutée au contexte. Dans un espace contenant plusieurs racines, la recherche suit uniquement celle contenant le fichier actif.
+Modifier les dossiers cochés relance la recherche dans le nouveau périmètre. Dans un espace contenant plusieurs racines, le menu suit la racine du fichier actif. Pour un fichier ouvert seul, la recherche propose les autres fichiers VHDL de son dossier.
 
-Dans la racine `modules/`, les fichiers dont le nom commence par `tb_` ou se termine par `_tb` avant `.vhd` / `.vhdl` restent exclus, tout comme les entités suivant cette convention (exemples : `tb_sim_bus.vhd`, `controleur_tb.vhdl`, `TB_UART.VHD`). Quand le fichier actif est sous `testbench/`, le catalogue inclut aussi les fichiers et entités suivant cette convention.
+Les fichiers et entités nommés `tb_*` ou `*_tb` sont réservés au contexte de test. Ouvrir un banc de test ou cocher un dossier nommé `testbench` permet d’inclure les sources de test dans la recherche.
 
 Le traçage remonte les ports d’entrée vers leurs parents et cherche les sorties des sous-blocs qui pilotent le signal. Les entrées des autres sous-blocs, qui ne font que le consommer, sont ignorées. Les associations nommées, positionnelles et les aliases simples sont suivis. Lorsqu’un trajet descend dans un bloc générateur, il conserve l’instance traversée pour éviter de mélanger les utilisateurs d’une même entité.
 
@@ -81,11 +81,11 @@ Les commandes F12 (déclaration), Maj+F12 (références), F2 (renommage) et Outl
 
 ## Portée de l’analyse
 
-À l’ouverture, l’explorateur affiche d’abord le contenu du fichier actif et lance la recherche des chemins dans le projet si **Connexions** est cochée. Si cette case est décochée, aucun catalogue ni traçage du projet n’est lancé. Aucun parcours du projet n’est effectué au démarrage de VS Code sans ouverture de l’explorateur, au survol ou en F12. Les structures et les FSM déjà lues sont réutilisées tant que le fichier reste identique.
+À l’ouverture, l’explorateur affiche le fichier actif et lance le traçage si **Connexions** est cochée. La vue **Ports et signaux** recherche aussi l’interface d’une architecture seule dans les dossiers cochés. Aucun parcours du projet n’est effectué au démarrage de VS Code sans ouverture de l’explorateur, au survol ou en F12. Les structures et les FSM déjà lues sont réutilisées tant que le fichier reste identique.
 
-La vue **Connexions** construit automatiquement un catalogue des noms d’entités et d’instanciations. Les fichiers sont lus en arrière-plan sans les ouvrir dans l’éditeur ni lancer leurs diagnostics ou leurs FSM. Les architectures nécessaires aux raccordements sont ensuite résolues. Le catalogue est réutilisé quand on change de signal ou de fichier ; les fichiers déjà parcourus sont conservés quand une recherche est interrompue par une nouvelle sélection. **Actualiser** ou **Actualiser les connexions** reconstruit le catalogue pour intégrer les fichiers créés ou modifiés sur disque. Il n’y a pas de surveillance globale du projet.
+La vue **Connexions** construit un catalogue des entités et des instanciations en arrière-plan. Elle réutilise le catalogue quand on change de signal et le rafraîchit lorsque les fichiers VHDL du projet changent. **Actualiser** ou **Actualiser les connexions** permet de reconstruire le catalogue manuellement.
 
-Pendant la recherche, l’interface indique la remontée de l’origine. Elle n’affiche pas les consommateurs du signal en attendant le résultat. Les interfaces d’entités et de composants donnent le sens des ports ; les interfaces séparées des architectures sont résolues lorsqu’une définition est unique. Une origine introuvable reste indiquée comme partielle. Les types d’état définis dans un package externe ne sont pas encore chargés automatiquement pour la FSM. Un fichier contenant seulement une entité ou un package affiche un message indiquant qu’aucune architecture n’a été reconnue.
+Les noms VHDL ordinaires sont comparés sans tenir compte de la casse. Le nom affiché conserve l’écriture de sa déclaration. Un fichier contenant seulement une entité affiche ses ports. Une architecture et son interface réparties dans deux fichiers sont associées lorsque la définition de l’entité est unique dans le périmètre. Une origine introuvable est marquée comme partielle.
 
 F12, Maj+F12 et F2 utilisent uniquement le document concerné. La commande de vérification concerne le fichier actif. Les diagnostics affichés avec la source **vhdl** (par exemple UNISIM ou les unités dupliquées de fichiers Vivado générés) viennent d’un autre service de langage installé dans VS Code ; modifier le périmètre de cet explorateur ne change pas sa configuration.
 
