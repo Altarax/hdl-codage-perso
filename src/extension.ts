@@ -3,6 +3,7 @@ import { collectDeclarations, HdlDeclaration, languageForDocument, maskCommentsA
 import { buildDashboard, designUnits, packageConstants, parseArchitectures, PackageConstant, SourceFile } from './design';
 import { lintDocument } from './linter';
 import { VhdlExplorer } from './explorer';
+import { registerUpdater } from './updater';
 
 interface DocumentSnapshot {
   version: number;
@@ -123,6 +124,7 @@ function tokenLocations(document: vscode.TextDocument, name: string): vscode.Loc
 }
 
 export function activate(context: vscode.ExtensionContext): void {
+  registerUpdater(context);
   const selector = languageSelector();
   const explorer = new VhdlExplorer(context);
   context.subscriptions.push(explorer);

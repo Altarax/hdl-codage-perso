@@ -1,0 +1,57 @@
+name: Publier le VSIX
+
+on:
+  push:
+    branches: [main]
+    paths: [package.json, 'hdl-codage-perso-*.vsix', '.github/workflows/release-vsix.yml']
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: release-vsix
+  cancel-in-progress: false
+
+jobs:
+  release:
+    if: github.repository == 'Altarax/hdl-codage-perso' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Publier le VSIX du commit
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          api="repos/$GH_REPO"
+          gh api "$api/contents/package.json?ref=$GITHUB_SHA" -H 'Accept: application/vnd.github.raw+json' > package.json
+          version="$(jq -er '.version | select(test("^(0|[1-9][0-9]{0,8})\\.(0|[1-9][0-9]{0,8})\\.(0|[1-9][0-9]{0,8})$"))' package.json)"
+          tag="v$version"
+          asset="hdl-codage-perso-$version.vsix"
+          gh api "$api/contents/$asset?ref=$GITHUB_SHA" -H 'Accept: application/vnd.github.raw+json' > "$asset"
+          python3 - "$asset" "$version" <<'PY'
+          import json, sys, zipfile
+          with zipfile.ZipFile(sys.argv[1]) as archive:
+              manifest = json.loads(archive.read("extension/package.json"))
+              if (manifest["publisher"], manifest["name"], manifest["version"]) != ("local-personal", "hdl-codage-perso", sys.argv[2]):
+                  sys.exit("Le manifeste du VSIX ne correspond pas à la version à publier.")
+          PY
+          digest="sha256:$(sha256sum "$asset" | cut -d ' ' -f 1)"
+
+          if release="$(gh api "$api/releases/tags/$tag" 2>/dev/null)"; then
+            jq -e --arg name "$asset" --arg digest "$digest" '
+              [.assets[] | select(.name == $name and .digest == $digest and .state == "uploaded")] | length == 1
+            ' <<< "$release" >/dev/null
+            echo "La Release $tag contient déjà le VSIX du commit."
+            exit 0
+          fi
+
+          latest="$(gh release view --repo "$GH_REPO" --json tagName --jq .tagName 2>/dev/null || true)"
+          newest="$(printf '%s\n' "$latest" "$tag" | sort -V | tail -n 1)"
+          mark_latest=false
+          if [[ "$newest" == "$tag" ]]; then mark_latest=true; fi
+          gh release create "$tag" "$asset" --repo "$GH_REPO" --target "$GITHUB_SHA" \
+            --title "VHDL Codage Perso $version" --generate-notes --latest="$mark_latest"

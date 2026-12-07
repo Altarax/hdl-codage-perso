@@ -3,7 +3,7 @@ src/**
 tsconfig.json
 **/*.map
 **/*.ts
-node_modules/**
+.github/**
 tests/**
 scripts/**
 docs/**
