@@ -2,6 +2,8 @@
 
 Extension personnelle VS Code pour explorer le fichier VHDL actif (`.vhd` / `.vhdl`).
 
+Avec **Material Icon Theme**, les dossiers nommés `hdl` ont une icône turquoise ornée d’un petit robot. L’icône fonctionne aussi pour un dossier `hdl` ouvert à la racine. Si tu as déjà personnalisé `material-icon-theme.folders.customClones`, ajoute l’entrée `vhdl-codage-perso-hdl` du bloc `configurationDefaults` de `package.json` à ta liste.
+
 ## Accéder aux vues
 
 1. Ouvrir un fichier VHDL dans VS Code. L’extension fournit la coloration de l’éditeur pour les fichiers VHDL, avec les couleurs du thème actif.

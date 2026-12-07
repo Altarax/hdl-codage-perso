@@ -2,7 +2,7 @@
   "name": "hdl-codage-perso",
   "displayName": "VHDL Codage Perso",
   "description": "Explorateur VHDL : connexions des signaux, FSM, hiérarchie et ports dans des vues sélectionnables.",
-  "version": "0.9.0",
+  "version": "0.9.1",
   "publisher": "local-personal",
   "license": "UNLICENSED",
   "private": true,
@@ -18,6 +18,18 @@
   ],
   "main": "./out/extension.js",
   "contributes": {
+    "configurationDefaults": {
+      "material-icon-theme.folders.customClones": [
+        {
+          "name": "vhdl-codage-perso-hdl",
+          "base": "robot",
+          "color": "#26A69A",
+          "lightColor": "#00796B",
+          "folderNames": ["hdl"],
+          "rootFolderNames": ["hdl"]
+        }
+      ]
+    },
     "languages": [
       {
         "id": "vhdl",
