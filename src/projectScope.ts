@@ -12,6 +12,7 @@ export const isVhdlPath = (path: string): boolean => /\.(?:vhd|vhdl)$/i.test(pat
 export const isTestbenchName = (name: string): boolean => /(?:^tb_|_tb$)/i.test(name.replace(/\.(?:vhd|vhdl)$/i, ''));
 export const isSharedPackage = (path: string): boolean => /^commons\/package\//i.test(path);
 const isBenchFolder = (path: string) => /(?:^|\/)testbench(?:\/|$)/i.test(path);
+const isImplementationFolder = (path: string) => /(?:^|\/)impl[eé]mentation(?:\/|$)/i.test(path);
 const cancelled = (token: vscode.CancellationToken) => { if (token.isCancellationRequested) throw new vscode.CancellationError(); };
 const pathKey = (uri: vscode.Uri, path: string) => uri.scheme === 'file' && process.platform === 'win32' ? path.toLowerCase() : path;
 const parent = (path: string) => path.slice(0, Math.max(0, path.lastIndexOf('/')));
@@ -49,7 +50,7 @@ export class ProjectScope {
     for (let folder = path;; folder = parent(folder)) {
       const value = this.overrides.get(this.id(folder));
       if (value !== undefined) return value;
-      if (!folder.includes('/')) return folder === this.activeBranch;
+      if (!folder.includes('/')) return folder === this.activeBranch && !isImplementationFolder(path);
     }
   }
 

@@ -86,7 +86,7 @@ test('explorer opens directly; checkboxes persist and signal selection reuses th
 test('arbitrary nested folders and files at root are selectable, with shared packages kept', async () => {
   const root = uri('file:///project');
   mock.workspace.workspaceFolders = [{ uri: root, name: 'project' }];
-  const paths = ['rtl/core/Top.VhD', 'rtl/core/Other.VHDL', 'rtl/peripherals/p.vhd', 'libraries/ip/leaf.vhdl',
+  const paths = ['rtl/core/Top.VhD', 'rtl/core/Other.VHDL', 'rtl/peripherals/p.vhd', 'libraries/ip/leaf.vhdl', 'Implementation/fpga/p.vhd',
     'standalone.vhd', 'Commons/Package/types.VHD', 'testbench/tb_top.vhd', 'rtl/core/debug_tb.VHD', 'doc.txt'];
   mock.workspace.findFiles = async () => paths.map(path => mock.Uri.joinPath(root, path));
   const token = { isCancellationRequested: false };
@@ -108,6 +108,11 @@ test('arbitrary nested folders and files at root are selectable, with shared pac
     assert.ok(names().includes('/project/rtl/core/Other.VHDL'));
     scope.setEnabled(folder('testbench').id, true);
     assert.ok(names().includes('/project/testbench/tb_top.vhd'));
+    await scope.discover(false, token, mock.Uri.joinPath(root, 'Implementation/fpga/p.vhd'));
+    assert.equal(folder('Implementation').enabled, false);
+    assert.ok(!names().includes('/project/Implementation/fpga/p.vhd'));
+    scope.setEnabled(folder('Implementation').id, true);
+    assert.ok(names().includes('/project/Implementation/fpga/p.vhd'));
     assert.ok(isVhdlPath('UPPER.VHdL'));
   } finally { delete mock.workspace.workspaceFolders; delete mock.workspace.findFiles; }
 });

@@ -87,7 +87,7 @@ async function request(url: URL, accept: string, limit: number, token?: string, 
       return await request(redirect, 'application/octet-stream', limit);
     }
     if (status === 401 || status === 403 || status === 404) {
-      throw new Error('Release inaccessible. Vérifie le jeton et son accès en lecture au dépôt GitHub privé.');
+      throw new Error('Release inaccessible. Vérifie que le compte GitHub ou le jeton utilisé a accès au dépôt privé.');
     }
     throw new Error('Requête GitHub impossible (HTTP ' + status + ').');
   } finally {

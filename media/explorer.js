@@ -7,6 +7,7 @@
   let model;
   let projectModel;
   let projectFolders = [];
+  const expandedFolders = new Set();
   let foldersLoaded = false;
   let selectedPathId = saved.pathId || '';
   let projectStatus = 'idle';
@@ -86,21 +87,55 @@
     if (isVisible('signals')) renderSignals();
     renderProject();
   }
+  function showFolderBranches() {
+    let collapsedDepth;
+    for (const [index, row] of Array.from($('folder-list').children).entries()) {
+      const { id, label, depth } = projectFolders[index];
+      row.hidden = collapsedDepth !== undefined && depth > collapsedDepth;
+      if (row.hidden) continue;
+      const toggle = row.querySelector('button');
+      const expanded = expandedFolders.has(id);
+      if (toggle) {
+        toggle.setAttribute('aria-expanded', String(expanded));
+        toggle.setAttribute('aria-label', (expanded ? 'Replier ' : 'Déplier ') + label);
+      }
+      collapsedDepth = toggle && !expanded ? depth : undefined;
+    }
+  }
   function renderFolders(folders, error) {
     const list = $('folder-list');
     if (folders) { projectFolders = folders; foldersLoaded = true; }
     const signature = JSON.stringify(projectFolders.map(folder => [folder.id, folder.label, folder.depth]));
     if (list.dataset.folders !== signature) {
-      list.replaceChildren(...projectFolders.map(folder => {
+      list.replaceChildren(...projectFolders.map((folder, index) => {
+        const row = el('div', undefined, 'folder-row');
+        row.style.paddingInlineStart = (4 + 14 * folder.depth) + 'px';
+        const hasChildren = projectFolders[index + 1]?.depth > folder.depth;
+        if (hasChildren) {
+          const toggle = el('button', '›', 'folder-toggle');
+          toggle.type = 'button';
+          toggle.addEventListener('click', () => {
+            if (expandedFolders.has(folder.id)) expandedFolders.delete(folder.id);
+            else expandedFolders.add(folder.id);
+            showFolderBranches();
+          });
+          row.append(toggle);
+        } else {
+          const spacer = el('span', undefined, 'folder-toggle-spacer');
+          spacer.setAttribute('aria-hidden', 'true');
+          row.append(spacer);
+        }
         const label = el('label');
-        label.style.paddingInlineStart = (8 + 14 * (folder.depth || 0)) + 'px';
         const input = el('input'); input.type = 'checkbox'; input.dataset.folder = folder.id; input.setAttribute('aria-label', folder.label);
         input.disabled = folder.alwaysIncluded === true;
         if (input.disabled) input.title = 'Toujours inclus';
-        label.append(input, el('span', folder.label)); return label;
+        label.append(input, el('span', folder.label));
+        row.append(label);
+        return row;
       }));
       list.dataset.folders = signature;
     }
+    showFolderBranches();
     const byId = new Map(projectFolders.map(folder => [folder.id, folder]));
     list.querySelectorAll('[data-folder]').forEach(input => {
       input.checked = byId.get(input.dataset.folder)?.enabled === true;
@@ -182,6 +217,12 @@
     for (const active of [false, true]) {
       const marker = svgEl('marker', { id: `${kind}-${active ? 'active-' : ''}arrow`, class: active ? 'active-marker' : '', viewBox: '0 0 10 10', refX: 9, refY: 5, markerWidth: 7, markerHeight: 7, orient: 'auto-start-reverse' });
       marker.append(svgEl('path', { d: 'M 0 0 L 10 5 L 0 10 z' })); defs.append(marker);
+    }
+    if (kind === 'fsm') {
+      const marker = defs.lastChild.cloneNode(true);
+      marker.setAttribute('id', 'fsm-incoming-arrow');
+      marker.setAttribute('class', 'incoming-marker');
+      defs.append(marker);
     }
     svg.append(defs);
     graphs[kind] = { svg, width, height }; applyZoom(kind); return svg;
@@ -321,17 +362,26 @@
     const graph = graphs.fsm?.svg;
     if (!graph) return;
     const route = activeFsmLayout?.routes.find(item => item.key === edgeKey);
+    const related = new Set(route ? [route.from, route.to] : name ? [name] : []);
+    if (name) for (const connection of activeFsmLayout?.routes ?? []) {
+      if (connection.from === name) related.add(connection.to);
+      if (connection.to === name) related.add(connection.from);
+    }
     $('fsm-graph').classList.toggle('examining', Boolean(name || edgeKey));
     graph.querySelectorAll('[data-state]').forEach(node => {
       const active = node.dataset.state === name || Boolean(route && [route.from, route.to].includes(node.dataset.state));
       node.classList.toggle('selected', active);
+      node.classList.toggle('related', related.has(node.dataset.state));
       node.setAttribute('aria-pressed', String(node.dataset.state === selectedState));
     });
     graph.querySelectorAll('.fsm-transition').forEach(group => {
       const active = edgeKey ? group.dataset.edge === edgeKey : Boolean(name && (group.dataset.from === name || group.dataset.to === name));
+      const incoming = active && !edgeKey && group.dataset.to === name && group.dataset.from !== name;
       group.classList.toggle('active', active);
-      group.querySelector('.edge-path').setAttribute('marker-end', active ? 'url(#fsm-active-arrow)' : 'url(#fsm-arrow)');
-      group.querySelector('.edge-hit').setAttribute('aria-pressed', String(group.dataset.edge === selectedTransition));
+      group.classList.toggle('incoming', incoming);
+      group.querySelector('.edge-path')?.setAttribute('marker-end', incoming ? 'url(#fsm-incoming-arrow)' : active ? 'url(#fsm-active-arrow)' : 'url(#fsm-arrow)');
+      const control = group.querySelector('.edge-hit') ?? group;
+      control.setAttribute('aria-pressed', String(group.dataset.edge === selectedTransition));
     });
   }
   function raiseFsmSelection() {
@@ -346,7 +396,7 @@
     $('fsm-selection').hidden = !state && !route;
     const transitions = activeMachine.transitions.map((edge, index) => ({ edge, index })).filter(({ edge }) => route ? edge.from === route.from && edge.to === route.to : !state || edge.from === state.name || edge.to === state.name);
     if (state || route) {
-      $('fsm-state-name').textContent = route ? `${route.from} → ${route.to}` : state.name;
+      $('fsm-state-name').textContent = route?.loop ? 'Boucle · ' + route.from : route ? `${route.from} → ${route.to}` : state.name;
       $('fsm-state-summary').textContent = route ? `${transitions.length} condition${transitions.length > 1 ? 's' : ''}` : `${transitions.length} transitions liées`;
     }
     $('fsm-conditions').hidden = !route;
@@ -402,43 +452,66 @@
     $('fsm-summary').textContent = `${machine.states.length} états · ${machine.transitions.length} transitions`;
     activeFsmLayout = window.VhdlFsmLayout.compute(machine.states, machine.transitions, viewport);
     const layout = activeFsmLayout;
+    $('fsm-legend-return').hidden = !layout.routes.some(route => route.backward);
+    $('fsm-legend-loop').hidden = !layout.routes.some(route => route.loop);
     if (selectedTransition && !layout.routes.some(route => route.key === selectedTransition)) selectedTransition = '';
-    // Dense machines grow vertically in the page instead of shrinking state labels.
-    canvas.classList.toggle('fsm-expanded', layout.dense || layout.height > 480);
-    const width = Math.max(viewport, layout.width), height = Math.max(300, layout.height, canvas.classList.contains('fsm-expanded') ? 0 : canvas.clientHeight);
+    // Fit the height to the diagram so small and large machines both stay readable.
+    canvas.classList.add('fsm-expanded');
+    const width = Math.max(viewport, layout.width), height = Math.max(300, layout.height);
     const svg = svgRoot('fsm', width, height, `États et transitions de ${machine.signal}`);
     const content = svgEl('g', { transform: `translate(${(width - layout.width) / 2} ${(height - layout.height) / 2})` });
     const edgeLayer = svgEl('g', { 'data-fsm-edges': '' }), nodeLayer = svgEl('g');
     content.append(edgeLayer, nodeLayer); svg.append(content);
-    layout.routes.forEach(route => {
-      const group = svgEl('g', { class: `fsm-transition${route.loop ? ' self-loop' : ''}`, 'data-from': route.from, 'data-to': route.to, 'data-edge': route.key });
+    const wireEvents = (control, route) => {
+      const label = route.loop ? 'Boucle sur ' + route.from : route.from + ' vers ' + route.to;
+      clickable(control, route.location, label + ' : examiner les conditions', () => selectFsmTransition(route.key));
+      control.addEventListener('pointerenter', () => updateFsmFocus('', route.key));
+      control.addEventListener('pointerleave', () => updateFsmFocus());
+      control.addEventListener('focus', () => updateFsmFocus('', route.key));
+      control.addEventListener('blur', () => updateFsmFocus());
+      control.addEventListener('dblclick', () => open(route.location));
+    };
+    const loops = new Map(layout.routes.filter(route => route.loop).map(route => [route.from, route]));
+    layout.routes.filter(route => !route.loop).forEach(route => {
+      const group = svgEl('g', { class: `fsm-transition${route.backward ? ' returning' : ''}`, 'data-from': route.from, 'data-to': route.to, 'data-edge': route.key });
       group.append(svgEl('title', {}, `${route.from} → ${route.to} · ${route.conditions.length} condition(s) · sélectionner pour les lire`));
       group.append(svgEl('path', { d: route.path, class: 'edge-halo' }));
       group.append(svgEl('path', { d: route.path, class: 'edge-path', 'marker-end': 'url(#fsm-arrow)' }));
       const hit = svgEl('path', { d: route.path, class: 'edge-hit' });
-      clickable(hit, route.location, `${route.from} vers ${route.to} : examiner ${route.conditions.length} condition(s)`, () => selectFsmTransition(route.key));
-      hit.addEventListener('pointerenter', () => updateFsmFocus('', route.key));
-      hit.addEventListener('pointerleave', () => updateFsmFocus());
-      hit.addEventListener('focus', () => updateFsmFocus('', route.key));
-      hit.addEventListener('blur', () => updateFsmFocus());
-      hit.addEventListener('dblclick', () => open(route.location));
+      wireEvents(hit, route);
       group.append(hit); edgeLayer.append(group);
     });
     layout.nodes.forEach(item => {
       const state = item.state;
-      if (item.reset) {
-        const { x, y } = item.reset;
-        nodeLayer.append(svgEl('path', { d: `M ${x} ${y - 25} L ${x} ${y - 2}`, class: 'edge-path reset-arrow', 'marker-end': 'url(#fsm-arrow)' }));
-        nodeLayer.append(svgEl('text', { x, y: y - 34, class: 'edge-label', 'text-anchor': 'middle' }, 'reset'));
-      }
+      const loop = loops.get(state.name);
       const node = svgNode(nodeLayer, item.x, item.y, state.name, state.location, false, false, layout.nodeWidth, '', () => selectFsmState(state.name), layout.nodeHeight);
       node.classList.add('state'); node.dataset.state = state.name;
+      const text = node.querySelector('text');
+      const labelX = item.x - (loop ? 12 : 0);
+      if (loop) {
+        text.setAttribute('x', labelX);
+        text.textContent = short(state.name, Math.floor((layout.nodeWidth - 58) / 8.4));
+      }
+      if (state.reset) {
+        node.classList.add('reset');
+        text.setAttribute('y', item.y + 9);
+        node.append(svgEl('text', { x: labelX, y: item.y - 12, 'text-anchor': 'middle', class: 'fsm-reset-label' }, 'Reset'));
+      }
       node.addEventListener('pointerenter', () => updateFsmFocus(state.name));
       node.addEventListener('pointerleave', () => updateFsmFocus());
       node.addEventListener('focus', () => updateFsmFocus(state.name));
       node.addEventListener('blur', () => updateFsmFocus());
       node.addEventListener('dblclick', () => open(state.location));
       node.querySelector('title').textContent += '\nSélection : transitions liées · double clic : ouvrir le code';
+      if (loop) {
+        const x = item.x + layout.nodeWidth / 2 - 35, y = item.y - 13;
+        const button = svgEl('g', { class: 'fsm-transition fsm-loop', 'data-from': loop.from, 'data-to': loop.to, 'data-edge': loop.key });
+        button.append(svgEl('title', {}, 'Boucle sur ' + state.name + ' · afficher les conditions'));
+        button.append(svgEl('rect', { x, y, width: 26, height: 26, rx: 7 }));
+        button.append(svgEl('text', { x: x + 13, y: y + 18, 'text-anchor': 'middle' }, '↻'));
+        wireEvents(button, loop);
+        nodeLayer.append(button);
+      }
     });
     canvas.replaceChildren(svg); updateFsmFocus(); renderFsmSelection(); save();
   }

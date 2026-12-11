@@ -83,9 +83,14 @@ select option { background: var(--input); color: var(--input-fg); font-size: 13p
 .folder-menu { left: 0; right: auto; width: min(360px, calc(100vw - 32px)); padding: 6px; }
 .folder-actions { display: flex; justify-content: space-between; gap: 12px; padding: 2px 5px 6px; }
 .folder-list { max-height: min(320px, 50vh); overflow: auto; overscroll-behavior: contain; }
-.folder-list label { overflow-wrap: anywhere; }
+.folder-row { display: flex; align-items: center; }
+.folder-toggle, .folder-toggle-spacer { flex: 0 0 22px; }
+.folder-toggle { padding: 0; min-height: 24px; height: 24px; background: transparent; color: var(--muted); font-size: 19px; line-height: 1; }
+.folder-toggle[aria-expanded="true"] { transform: rotate(90deg); }
+.folder-toggle:hover, .folder-toggle:focus-visible { background: var(--hover); color: var(--fg); }
+.folder-list label { flex: 1; min-width: 0; padding-inline-start: 4px; overflow-wrap: anywhere; }
 .folder-list label span { min-width: 0; }
-.folder-list input:not(:checked) + span { color: var(--muted); }
+.folder-list input:not(:checked):not(:indeterminate) + span { color: var(--muted); }
 .folder-status { margin: 7px 10px; color: var(--muted); font-size: 12px; }
 .project-controls { display: flex; align-items: center; gap: 6px; color: var(--muted); font-size: 11px; flex: 1; min-width: 0; }
 #project-status { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
@@ -145,8 +150,28 @@ h1 { margin: 0; font-size: 13px; font-weight: 500; color: var(--fg); }
 .graph-canvas marker path { fill: var(--wire); }
 .graph-canvas marker.active-marker path { fill: var(--accent); }
 .graph-canvas .edge-label { font: 11px var(--code); fill: var(--muted); }
-.fsm-transition.active .edge-path { stroke: var(--accent); stroke-width: 2; opacity: 1; }
-#fsm-graph.examining .fsm-transition:not(.active) .edge-path { opacity: .45; }
+#fsm-graph { --fsm-return: color-mix(in srgb, var(--muted) 83%, var(--graph-bg)); }
+#fsm-graph .state rect { fill: var(--bg); stroke: var(--node-edge); }
+#fsm-graph .state.reset rect { stroke: var(--source); stroke-width: 1.5; }
+#fsm-graph .state.selected rect, #fsm-graph .state:focus-visible rect { stroke: var(--accent); stroke-width: 1.8; fill: var(--node-selected); }
+#fsm-graph .state .fsm-reset-label { fill: var(--source); font: 11px var(--vscode-font-family, 'Segoe UI', sans-serif); }
+#fsm-graph .fsm-transition .edge-path { stroke: color-mix(in srgb, var(--accent) 56%, var(--wire)); opacity: .82; }
+#fsm-graph .returning .edge-path { stroke: var(--fsm-return); stroke-dasharray: 6 4; opacity: .68; }
+#fsm-graph .fsm-transition.active .edge-path { stroke: var(--accent); stroke-width: 2.4; opacity: 1; }
+#fsm-graph .fsm-transition.incoming .edge-path { stroke: var(--source); }
+#fsm-graph .incoming-marker path { fill: var(--source); }
+#fsm-graph.examining .fsm-transition:not(.active) .edge-path { opacity: .21; }
+#fsm-graph.examining .fsm-transition:not(.active) .edge-halo { opacity: .35; }
+#fsm-graph.examining .state:not(.related) { opacity: .58; }
+.fsm-loop { cursor: pointer; }
+.fsm-loop rect { fill: var(--graph-bg); stroke: var(--node-edge); }
+#fsm-graph .fsm-loop text { font: 17px var(--vscode-font-family, 'Segoe UI', sans-serif); fill: var(--muted); }
+.fsm-loop:hover rect, .fsm-loop:focus-visible rect, .fsm-loop.active rect { stroke: var(--accent); fill: var(--node-selected); }
+#fsm-graph .fsm-loop.active text { fill: var(--accent); }
+#fsm-graph.examining .fsm-loop:not(.active) { opacity: .5; }
+.fsm-legend { display: flex; flex-wrap: wrap; gap: 10px 14px; align-items: center; }
+.fsm-legend span { display: inline-flex; gap: 5px; align-items: center; }
+.fsm-legend .return-line { width: 15px; border-top: 1px dashed currentColor; }
 .graph-empty { display: grid; align-content: center; min-height: 280px; height: 100%; max-width: 390px; margin: auto; text-align: center; padding: 24px; color: var(--muted); font-size: 12px; }
 .graph-empty strong { font-size: 15px; color: var(--fg); font-weight: 500; margin-bottom: 10px; }
 .graph-tools { display: flex; align-items: center; justify-content: flex-end; flex-wrap: wrap; gap: 8px; min-height: 38px; padding: 4px 0 0; color: var(--muted); font-size: 11px; }
@@ -235,6 +260,7 @@ tbody tr:hover { background: var(--hover); }
   .graph-canvas .node rect { stroke: CanvasText; fill: Canvas; }
   .graph-canvas .edge-path { stroke: CanvasText; opacity: 1; }
   #fsm-graph.examining .fsm-transition:not(.active) .edge-path { opacity: 1; }
+  #fsm-graph.examining .state:not(.related), #fsm-graph.examining .fsm-loop:not(.active) { opacity: 1; }
   .graph-canvas .node.selected rect, .graph-canvas .node:focus-visible rect { stroke: Highlight; }
   .view-tabs button.active::after { background: Highlight; }
 }

@@ -49,9 +49,9 @@ Le graphe FSM est conservé lorsque seule la sélection d’un signal change. Le
 
 ### Espacement automatique des FSM
 
-Les états sont ordonnés depuis le reset et répartis selon la largeur disponible. Les flèches suivent des couloirs horizontaux et verticaux avec des angles arrondis. Les retours et les boucles disposent de voies distinctes ; les points de raccordement sont espacés sur les états.
+Les états sont ordonnés depuis le reset et répartis selon la largeur disponible. Les flèches suivent des couloirs entre les cartes. Les retours sont en pointillés et les boucles se lisent avec le bouton ↻ de leur état. Sélectionner un état met en évidence ses liaisons entrantes en vert et sortantes en bleu.
 
-Le mode d’espacement renforcé s’applique au-delà de cinq états, de quatre liaisons sur un état, ou de 1,6 liaison distincte par état. Les dimensions des états tiennent compte des noms et du nombre de raccordements ; chaque voie supplémentaire agrandit son couloir. Le texte reste à une taille lisible et les FSM chargées gagnent de la hauteur dans la page. Le défilement normal permet donc de poursuivre le diagramme vers le bas. Des croisements entre liaisons peuvent rester nécessaires ; la sélection met une liaison en évidence sans modifier les transitions reconnues. Les détails de la règle sont dans `docs/FSM_LAYOUT.md`.
+L’espacement s’adapte à la densité de la machine. Plusieurs dispositions sont comparées sur les graphes de taille moyenne pour réduire les croisements et la longueur des flèches. Le texte garde sa taille et les FSM chargées gagnent de la hauteur dans la page. Les détails de la règle sont dans `docs/FSM_LAYOUT.md`.
 
 Le thème différencie le fond du diagramme, les états et la sélection, avec des liaisons plus contrastées. Le titre du signal ne répète plus son sens « entrée / sortie » ; cette information reste consultable dans Ports et signaux.
 
@@ -63,7 +63,7 @@ Le thème différencie le fond du diagramme, les états et la sélection, avec d
 4. Déplier **Chemin dans le projet** pour lire les étapes du trajet et ouvrir chaque fichier. Cette section est repliable ; son état est conservé par la webview.
 5. Décocher **Connexions** arrête le traçage automatique. Recocher la case le relance. **Arrêter** suspend la recherche. **Options → Actualiser les connexions** permet de la reprendre ou de reconstruire le catalogue.
 
-Le menu **Dossiers du projet** liste les dossiers contenant du VHDL, y compris les sous-dossiers. Cocher un dossier parent sélectionne toute sa branche. Les cases imbriquées permettent de choisir un périmètre plus précis. Les fichiers directement à la racine se sélectionnent ensemble. Par défaut, la première branche du fichier actif est cochée, quel que soit son nom. Les choix sont mémorisés dans l’espace de travail.
+Le menu **Dossiers du projet** affiche les branches repliées à l’ouverture du panneau. Le chevron déplie une branche sans changer les cases cochées. Cocher un dossier parent sélectionne toute sa branche. Les fichiers directement à la racine se sélectionnent ensemble. Par défaut, la première branche du fichier actif est cochée et les dossiers `implementation` restent décochés. Les choix sont mémorisés dans l’espace de travail.
 
 Les fichiers VHDL sous `commons/package/` à la racine du projet sont toujours ajoutés au contexte, indépendamment du dossier maître et de la case **Connexions**. Les types énumérés et constantes déclarés dans ces packages peuvent ainsi aider à interpréter les valeurs de l’architecture active. Cette racine est affichée comme toujours incluse dans le menu des dossiers.
 
