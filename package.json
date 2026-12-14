@@ -2,7 +2,7 @@
   "name": "hdl-codage-perso",
   "displayName": "VHDL Codage Perso",
   "description": "Explorateur VHDL : connexions des signaux, FSM, hiérarchie et ports dans des vues sélectionnables.",
-  "version": "0.9.5",
+  "version": "0.9.6",
   "icon": "media/extension-icon.png",
   "publisher": "local-personal",
   "license": "UNLICENSED",
@@ -88,7 +88,7 @@
       },
       {
         "command": "hdlCodagePerso.disconnectUpdates",
-        "title": "VHDL Codage Perso: Retirer l’accès aux mises à jour"
+        "title": "VHDL Codage Perso: Désactiver les mises à jour"
       }
     ],
     "keybindings": [
@@ -150,9 +150,9 @@
         "hdlCodagePerso.updates.mode": {
           "type": "string",
           "enum": ["notification", "automatique", "désactivé"],
-          "default": "notification",
+          "default": "automatique",
           "scope": "machine",
-          "description": "Mises à jour du dépôt privé sur cette machine. Lance « VHDL Codage Perso: Configurer les mises à jour » pour autoriser l’accès à GitHub."
+          "description": "Choisis comment recevoir les versions publiques de GitHub sur cette machine. Aucun compte n’est nécessaire."
         },
         "hdlCodagePerso.maxLineLength": {
           "type": "number",

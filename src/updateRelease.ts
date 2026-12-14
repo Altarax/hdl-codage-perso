@@ -63,16 +63,13 @@ async function readBytes(stream: Readable, limit: number): Promise<Buffer> {
   return Buffer.concat(chunks, total);
 }
 
-async function request(url: URL, accept: string, limit: number, token?: string, followAssetRedirect = false): Promise<Buffer> {
+async function request(url: URL, accept: string, limit: number, followAssetRedirect = false): Promise<Buffer> {
   const controller = new AbortController();
   const timeout = setTimeout(() => controller.abort(), 30_000);
   try {
     const response = await new Promise<import('node:http').IncomingMessage>((resolve, reject) => {
       const headers: Record<string, string> = { Accept: accept, 'User-Agent': 'VHDL-Codage-Perso' };
-      if (token) {
-        headers.Authorization = 'Bearer ' + token;
-        headers['X-GitHub-Api-Version'] = '2022-11-28';
-      }
+      if (url.hostname === 'api.github.com') headers['X-GitHub-Api-Version'] = '2022-11-28';
       get(url, { headers, signal: controller.signal }, resolve).once('error', reject);
     });
     const status = response.statusCode ?? 0;
@@ -83,11 +80,13 @@ async function request(url: URL, accept: string, limit: number, token?: string, 
       if (redirect.protocol !== 'https:' || redirect.port || redirect.username || redirect.password || !releaseHosts.has(redirect.hostname)) {
         throw new Error('GitHub a indiqué une adresse de téléchargement inattendue.');
       }
-      // The signed URL needs no GitHub credentials.
       return await request(redirect, 'application/octet-stream', limit);
     }
-    if (status === 401 || status === 403 || status === 404) {
-      throw new Error('Accès refusé (HTTP ' + status + '). Vérifie que ton compte ou ton jeton peut lire le dépôt privé.');
+    if (status === 429 || (status === 403 && response.headers['x-ratelimit-remaining'] === '0')) {
+      throw new Error('Limite de requêtes GitHub atteinte. Réessaie plus tard.');
+    }
+    if (status === 404) {
+      throw new Error('Version publique indisponible sur GitHub (HTTP 404).');
     }
     throw new Error('Requête GitHub impossible (HTTP ' + status + ').');
   } catch (error) {
@@ -98,8 +97,8 @@ async function request(url: URL, accept: string, limit: number, token?: string, 
   }
 }
 
-export async function fetchUpdate(token: string, installed: string): Promise<ReleaseUpdate | undefined> {
-  const bytes = await request(new URL(api + '/releases/latest'), 'application/vnd.github+json', maxJson, token);
+export async function fetchUpdate(installed: string): Promise<ReleaseUpdate | undefined> {
+  const bytes = await request(new URL(api + '/releases/latest'), 'application/vnd.github+json', maxJson);
   return selectUpdate(JSON.parse(bytes.toString('utf8')), installed);
 }
 
@@ -126,8 +125,8 @@ export async function verifyVsix(bytes: Buffer, release: ReleaseUpdate): Promise
   if (manifests !== 1) throw new Error('Le VSIX ne contient pas le manifeste de l’extension.');
 }
 
-export async function downloadUpdate(token: string, release: ReleaseUpdate): Promise<Buffer> {
-  const bytes = await request(new URL(api + '/releases/assets/' + release.assetId), 'application/octet-stream', release.bytes, token, true);
+export async function downloadUpdate(release: ReleaseUpdate): Promise<Buffer> {
+  const bytes = await request(new URL(api + '/releases/assets/' + release.assetId), 'application/octet-stream', release.bytes, true);
   await verifyVsix(bytes, release);
   return bytes;
 }

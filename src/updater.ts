@@ -4,40 +4,22 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { downloadUpdate, fetchUpdate, releasesPage, ReleaseUpdate } from './updateRelease';
 
-const secretKey = 'githubReleaseReadToken';
-const accountKey = 'githubReleaseAccount';
-const offeredKey = 'githubUpdateSetupOffered';
-const scopes = ['repo'];
 type UpdateMode = 'notification' | 'automatique' | 'désactivé';
-type Access = { token: string; accountId?: string; mode: 'automatique' | 'notification' };
-type Action = 'background' | 'check' | 'configure' | 'github' | 'enable' | 'install';
-const mode = () => vscode.workspace.getConfiguration('hdlCodagePerso').get<UpdateMode>('updates.mode', 'notification');
+const mode = () => vscode.workspace.getConfiguration('hdlCodagePerso').get<UpdateMode>('updates.mode', 'automatique');
 const setup = 'hdlCodagePerso.configureUpdates';
-const enableAuto = 'Activer l’installation automatique';
-const connect = 'Activer avec GitHub';
+const choices = [
+  { label: 'Installation automatique', value: 'automatique' },
+  { label: 'Notifications uniquement', value: 'notification' },
+  { label: 'Désactiver les mises à jour', value: 'désactivé' }
+] as const;
 
-async function chooseAccess(direct: boolean): Promise<Access | undefined> {
-  const choices = [
-    { label: connect, detail: 'Installer automatiquement les versions du dépôt privé via ton compte GitHub.', method: 'github', mode: 'automatique' },
-    { label: 'Activer avec un jeton', detail: 'Installation automatique avec accès limité à ce dépôt.', method: 'token', mode: 'automatique' },
-    { label: 'Notifications uniquement avec GitHub', method: 'github', mode: 'notification' },
-    { label: 'Notifications uniquement avec un jeton', method: 'token', mode: 'notification' }
-  ] as const;
-  const choice = direct ? choices[0] : await vscode.window.showQuickPick(choices, { title: 'Configurer les mises à jour VHDL' });
-  if (!choice) return;
-  if (choice.method === 'github') {
-    const session = await vscode.authentication.getSession('github', scopes, { createIfNone: true, clearSessionPreference: true });
-    return { token: session.accessToken, accountId: session.account.id, mode: choice.mode };
-  }
-  const token = await vscode.window.showInputBox({
-    title: 'Accès aux Releases GitHub privées',
-    prompt: 'Jeton GitHub limité à Altarax/hdl-codage-perso avec Contents en lecture.',
-    placeHolder: 'github_pat_…',
-    password: true,
-    ignoreFocusOut: true,
-    validateInput: value => /^github_pat_[a-z0-9_]+$/i.test(value.trim()) ? undefined : 'Utilise un jeton GitHub à permissions fines.'
-  });
-  if (token) return { token: token.trim(), mode: choice.mode };
+async function clearLegacyAccess(context: vscode.ExtensionContext) {
+  // Before 0.9.6, the private repository required a stored token or an account preference.
+  if (context.globalState.get('publicUpdatesMigrated')) return;
+  await context.secrets.delete('githubReleaseReadToken');
+  await context.globalState.update('githubReleaseAccount', undefined);
+  await context.globalState.update('githubUpdateSetupOffered', undefined);
+  await context.globalState.update('publicUpdatesMigrated', true);
 }
 
 export function registerUpdater(context: vscode.ExtensionContext): void {
@@ -45,34 +27,36 @@ export function registerUpdater(context: vscode.ExtensionContext): void {
   let busy = false;
   let announced = '';
   let disposed = false;
-  let accessRevision = 0;
   let lastCheck = 0;
   let lastError = '';
-  let missingAccess = false;
+  let revision = 0;
 
-  const readToken = async () => {
-    const accountId = context.globalState.get<string>(accountKey);
-    if (!accountId) return context.secrets.get(secretKey);
-    const session = await vscode.authentication.getSession('github', scopes, { silent: true });
-    return session?.account.id === accountId ? session?.accessToken : undefined;
+  void clearLegacyAccess(context).catch(() => {
+    void vscode.window.showWarningMessage('VHDL Codage Perso n’a pas pu effacer les anciens réglages d’accès. Nouvelle tentative au prochain démarrage.');
+  });
+
+  const setMode = async (value: UpdateMode) => {
+    await vscode.workspace.getConfiguration('hdlCodagePerso')
+      .update('updates.mode', value, vscode.ConfigurationTarget.Global);
+    if (value === 'désactivé') {
+      void vscode.window.showInformationMessage('Mises à jour VHDL désactivées.');
+    } else {
+      await check('manual');
+    }
   };
-  const setMode = (value: UpdateMode) => vscode.workspace.getConfiguration('hdlCodagePerso')
-    .update('updates.mode', value, vscode.ConfigurationTarget.Global);
 
-  const install = async (token: string, update: ReleaseUpdate, automatic: boolean, revision: number) => {
+  const install = async (update: ReleaseUpdate, current: () => boolean) => {
     const installed = await vscode.window.withProgress({
       location: vscode.ProgressLocation.Notification,
       title: 'VHDL Codage Perso · Installation de la version ' + update.version
     }, async () => {
-      const bytes = await downloadUpdate(token, update);
-      if (disposed || (automatic && mode() !== 'automatique')) return false;
+      const bytes = await downloadUpdate(update);
+      if (!current()) return false;
       const directory = await mkdtemp(join(tmpdir(), 'hdl-codage-perso-'));
       try {
         const path = join(directory, update.name);
         await writeFile(path, bytes, { flag: 'wx', mode: 0o600 });
-        const currentToken = await readToken();
-        if (disposed || revision !== accessRevision || (automatic && mode() !== 'automatique')) return false;
-        if (currentToken !== token) throw new Error('La session GitHub a changé. Reconnecte-toi au dépôt privé.');
+        if (!current()) return false;
         await vscode.commands.executeCommand('workbench.extensions.installExtension', vscode.Uri.file(path));
         return true;
       } finally {
@@ -89,109 +73,68 @@ export function registerUpdater(context: vscode.ExtensionContext): void {
     }).then(undefined, () => undefined);
   };
 
-  // Notifications can stay open indefinitely. Never hold the check lock while awaiting one.
-  const prompt = (message: Thenable<string | undefined>, revision: number) => {
-    void message.then(choice => {
-      if (!choice || disposed || revision !== accessRevision) return;
-      if (choice === connect) return check('github');
-      if (choice === 'Configurer') return check('configure');
-      if (choice === enableAuto) return check('enable');
-      if (choice === 'Installer') return check('install');
-      if (choice === 'Réessayer') return check('check');
-      if (choice === 'Voir la Release') void vscode.env.openExternal(vscode.Uri.parse(releasesPage));
-    });
-  };
-
-  const check = async (action: Action): Promise<void> => {
+  const check = async (action: 'manual' | 'background' | 'install'): Promise<void> => {
     const manual = action !== 'background';
+    const selected = mode();
+    if (disposed || (!manual && selected === 'désactivé')) return;
     if (busy) {
       if (manual) void vscode.window.showInformationMessage('Une vérification des mises à jour est déjà en cours.');
       return;
     }
-    if (disposed || (!manual && mode() === 'désactivé')) return;
+    const startRevision = revision;
+    const current = () => !disposed && startRevision === revision && mode() === selected;
     busy = true;
     lastCheck = Date.now();
-    const revision = accessRevision;
     try {
-      const configure = action === 'configure' || action === 'github';
-      const replacement = configure ? await chooseAccess(action === 'github') : undefined;
-      if (configure && !replacement) return;
-      const token = replacement?.token ?? await readToken();
-      if (disposed || revision !== accessRevision || (!manual && mode() === 'désactivé')) return;
-      if (!token) {
-        const needsLogin = mode() === 'automatique' || !!context.globalState.get(accountKey);
-        if (!manual && (missingAccess || (!needsLogin && context.globalState.get(offeredKey)))) return;
-        missingAccess = true;
-        await context.globalState.update(offeredKey, true);
-        prompt(vscode.window.showInformationMessage(
-          'VHDL Codage Perso ' + version + ' · ' + (needsLogin ? 'Connexion GitHub requise. ' : '') +
-          'Pour installer les mises à jour automatiques depuis le dépôt privé, autorise l’accès à GitHub.',
-          connect, 'Configurer'
-        ), revision);
-        return;
-      }
-      missingAccess = false;
-      const update = await fetchUpdate(token, version);
-      if (disposed || revision !== accessRevision) return;
-      if (replacement) {
-        if (replacement.accountId) await context.secrets.delete(secretKey);
-        else await context.secrets.store(secretKey, token);
-        await context.globalState.update(accountKey, replacement.accountId);
-        await setMode(replacement.mode);
-        await context.globalState.update(offeredKey, true);
-      } else if (action === 'enable') {
-        await setMode('automatique');
-      }
-      if (disposed || revision !== accessRevision || (!manual && mode() === 'désactivé')) return;
-      const automatic = mode() === 'automatique';
-      const autoOption = !replacement && !automatic ? [enableAuto] : [];
+      const update = await fetchUpdate(version);
+      if (!current()) return;
       if (!update) {
-        lastError = '';
         announced = '';
         if (manual) {
-          const status = automatic ? 'Installation automatique activée.' :
-            mode() === 'notification' ? 'Notifications uniquement.' : 'Mises à jour désactivées.';
-          prompt(vscode.window.showInformationMessage('VHDL Codage Perso ' + version + ' est à jour. ' + status, ...autoOption), revision);
-        } else if (!automatic && !context.globalState.get(offeredKey)) {
-          await context.globalState.update(offeredKey, true);
-          prompt(vscode.window.showInformationMessage('VHDL Codage Perso · Les mises à jour GitHub sont en mode notification.', enableAuto), revision);
+          const status = choices.find(item => item.value === selected)?.label;
+          void vscode.window.showInformationMessage('VHDL Codage Perso ' + version + ' est à jour. Mode · ' + status);
         }
-        return;
-      }
-      if (automatic || action === 'install') {
-        await install(token, update, automatic, revision);
-        lastError = '';
-        return;
+      } else if (selected === 'automatique' || action === 'install') {
+        await install(update, current);
+      } else if (manual || announced !== update.version) {
+        announced = update.version;
+        // Don't block subsequent checks while a notification remains open.
+        void vscode.window.showInformationMessage(
+          'VHDL Codage Perso ' + update.version + ' est disponible.', 'Installer', 'Voir la Release'
+        ).then(choice => {
+          if (!current() || announced !== update.version) return;
+          if (choice === 'Installer') void check('install');
+          if (choice === 'Voir la Release') void vscode.env.openExternal(vscode.Uri.parse(releasesPage));
+        });
       }
       lastError = '';
-      if (!manual && announced === update.version) return;
-      announced = update.version;
-      prompt(vscode.window.showInformationMessage(
-        'VHDL Codage Perso ' + update.version + ' est disponible.',
-        'Installer', ...autoOption, 'Voir la Release'
-      ), revision);
     } catch (error) {
-      if (disposed || revision !== accessRevision || (!manual && mode() === 'désactivé')) return;
+      if (!current()) return;
       const detail = error instanceof Error ? error.message : 'Erreur inconnue.';
       if (!manual && lastError === detail) return;
       lastError = detail;
-      prompt(vscode.window.showWarningMessage('Mise à jour VHDL indisponible. ' + detail, 'Réessayer', 'Configurer'), revision);
+      void vscode.window.showWarningMessage('Mise à jour VHDL indisponible. ' + detail, 'Réessayer').then(choice => {
+        if (choice && current()) void check('manual');
+      });
     } finally {
       busy = false;
     }
   };
 
   context.subscriptions.push(
-    vscode.commands.registerCommand('hdlCodagePerso.checkUpdates', () => check('check')),
-    vscode.commands.registerCommand(setup, () => check('configure')),
-    vscode.commands.registerCommand('hdlCodagePerso.disconnectUpdates', async () => {
-      accessRevision++;
-      await context.secrets.delete(secretKey);
-      await context.globalState.update(accountKey, undefined);
-      await context.globalState.update(offeredKey, true);
-      await setMode('désactivé');
+    vscode.commands.registerCommand('hdlCodagePerso.checkUpdates', () => check('manual')),
+    vscode.commands.registerCommand(setup, async () => {
+      const result = await vscode.window.showQuickPick(choices.map(item => ({
+        ...item, description: item.value === mode() ? 'Mode actuel' : undefined
+      })), { title: 'Mises à jour VHDL depuis GitHub' });
+      if (result) await setMode(result.value);
+    }),
+    vscode.commands.registerCommand('hdlCodagePerso.disconnectUpdates', () => setMode('désactivé')),
+    vscode.workspace.onDidChangeConfiguration(event => {
+      if (!event.affectsConfiguration('hdlCodagePerso.updates.mode')) return;
+      revision++;
       announced = '';
-      void vscode.window.showInformationMessage('Accès aux mises à jour GitHub retiré de VS Code.');
+      lastCheck = 0;
     })
   );
   if (context.extensionMode === vscode.ExtensionMode.Production) {
@@ -202,12 +145,6 @@ export function registerUpdater(context: vscode.ExtensionContext): void {
     const periodic = setInterval(background, 30 * 60_000);
     context.subscriptions.push(
       vscode.window.onDidChangeWindowState(state => { if (state.focused) background(); }),
-      vscode.workspace.onDidChangeConfiguration(event => {
-        if (!busy && event.affectsConfiguration('hdlCodagePerso.updates.mode')) {
-          missingAccess = false;
-          void check('background');
-        }
-      }),
       { dispose: () => { disposed = true; clearTimeout(initial); clearInterval(periodic); } }
     );
   }

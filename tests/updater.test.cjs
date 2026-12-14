@@ -15,10 +15,10 @@ const release = {
     digest: 'sha256:57e31810427830aab63938e0b7ec62b911f3f07899aadb8f043784b34d996bc1' }]
 };
 
-function host(t, mode = 'notification', account) {
+function host(t, mode = require('../package.json').contributes.configuration.properties['hdlCodagePerso.updates.mode'].default, account) {
   const commands = {};
   const state = new Map([['githubReleaseAccount', account]]);
-  const secrets = new Map();
+  const secrets = new Map([['githubReleaseReadToken', 'old-token']]);
   const messages = [], warnings = [], requests = [], installed = [];
   const disposable = { dispose() {} };
   const env = { mode, state, secrets, messages, warnings, installed, requests, status: 200,
@@ -32,13 +32,12 @@ function host(t, mode = 'notification', account) {
   const vscode = {
     ExtensionMode: { Production: 1 }, ConfigurationTarget: { Global: 1 },
     Uri: { file: path => ({ fsPath: path }) }, ProgressLocation: { Notification: 1 },
-    authentication: { getSession: async (_, scopes, options) => {
-      if (options.silent && env.expired) return;
-      return { account: { id: 'alice' }, accessToken: 'test-token' };
-    } },
     workspace: {
-      getConfiguration: () => ({ get: () => env.mode, update: async (_, value) => { env.mode = value; } }),
-      onDidChangeConfiguration: () => disposable
+      getConfiguration: () => ({ get: () => env.mode, update: async (_, value) => { env.mode = value; env.changed(); } }),
+      onDidChangeConfiguration: callback => {
+        env.changed = () => callback({ affectsConfiguration: () => true });
+        return disposable;
+      }
     },
     window: {
       onDidChangeWindowState: callback => { env.focus = () => callback({ focused: true }); return disposable; },
@@ -48,7 +47,6 @@ function host(t, mode = 'notification', account) {
       },
       showWarningMessage: async text => { warnings.push(text); },
       showQuickPick: async choices => choices[env.index ?? 0],
-      showInputBox: async () => 'github_pat_test',
       withProgress: (_, task) => task()
     },
     commands: {
@@ -88,66 +86,63 @@ async function until(predicate) {
   assert.ok(predicate());
 }
 
-test('first run offers GitHub, enables automatic mode and installs the verified VSIX', async t => {
+test('public releases install by default with no credentials, including redirects', async t => {
   const app = host(t);
-  app.choose = choices => choices.find(choice => choice === 'Activer avec GitHub');
   app.focus();
   await until(() => app.messages.some(({ text }) => text.includes('est installé')));
   assert.equal(app.mode, 'automatique');
-  assert.equal(app.state.get('githubReleaseAccount'), 'alice');
-  assert.equal(app.secrets.size, 0);
   assert.equal(app.installed.length, 1);
   assert.equal(fs.existsSync(app.installed[0]), false);
-  assert.deepEqual(app.requests.map(r => r.auth), ['Bearer test-token', 'Bearer test-token', undefined]);
+  assert.deepEqual(app.requests.map(r => r.auth), [undefined, undefined, undefined]);
   assert.equal(app.requests[2].host, 'release-assets.githubusercontent.com');
+  app.focus();
+  assert.equal(app.requests.length, 3);
   await app.command('checkUpdates');
-  assert.match(app.messages.at(-1).text, /0\.9\.4 est à jour.*automatique activée/);
+  assert.match(app.messages.at(-1).text, /0\.9\.4 est à jour.*automatique/);
   assert.equal(app.installed.length, 1);
 });
 
-test('an existing GitHub session updates automatically in the background', async t => {
-  const app = host(t, 'automatique', 'alice');
+test('legacy credentials are removed without accessing a GitHub session', async t => {
+  const app = host(t, 'notification', 'alice');
   app.focus();
-  await until(() => app.installed.length === 1);
-  app.focus();
-  assert.equal(app.requests.length, 3);
-  assert.deepEqual(app.warnings, []);
+  await until(() => app.messages.length);
+  assert.equal(app.state.get('githubReleaseAccount'), undefined);
+  assert.equal(app.secrets.size, 0);
+  assert.equal(app.requests[0].auth, undefined);
+  assert.equal(app.installed.length, 0);
+  assert.ok(app.messages[0].choices.includes('Installer'));
 });
 
-test('pending notification does not block configuration or force an install', async t => {
-  const app = host(t, 'notification', 'alice');
+test('an unanswered notification does not block enabling automatic updates', async t => {
+  const app = host(t, 'notification');
   app.choose = () => new Promise(() => {});
   app.focus();
   await until(() => app.messages.length);
-  assert.ok(app.messages[0].choices.includes('Activer l’installation automatique'));
-  assert.equal(app.installed.length, 0);
-  app.index = 1;
   await app.command('configureUpdates');
   assert.equal(app.installed.length, 1);
   assert.equal(app.mode, 'automatique');
-  assert.equal(app.secrets.get('githubReleaseReadToken'), 'github_pat_test');
   await app.command('disconnectUpdates');
   assert.equal(app.mode, 'désactivé');
-  assert.equal(app.secrets.size, 0);
 });
 
-test('disabled checks stay silent and a manual check can still request setup', async t => {
+test('disabled mode allows a manual check but never installs on its own', async t => {
   const app = host(t, 'désactivé');
   app.focus();
   await delay(10);
-  assert.equal(app.messages.length, 0);
-  await app.command('checkUpdates');
-  assert.ok(app.messages[0].choices.includes('Configurer'));
   assert.equal(app.requests.length, 0);
+  await app.command('checkUpdates');
+  assert.ok(app.messages[0].choices.includes('Installer'));
+  assert.equal(app.requests.length, 1);
+  assert.equal(app.installed.length, 0);
 });
 
-test('expired session prompts for reconnection without switching accounts', async t => {
-  const app = host(t, 'automatique', 'alice');
-  app.expired = true;
+test('changing the mode cancels an automatic installation in flight', async t => {
+  const app = host(t);
   app.focus();
-  await until(() => app.messages.length);
-  assert.match(app.messages[0].text, /Connexion GitHub requise/);
-  assert.equal(app.requests.length, 0);
+  await app.command('disconnectUpdates');
+  await delay(30);
+  assert.equal(app.installed.length, 0);
+  assert.equal(app.mode, 'désactivé');
 });
 
 test('access and integrity failures are visible and never install an invalid VSIX', async t => {
@@ -156,9 +151,12 @@ test('access and integrity failures are visible and never install an invalid VSI
   app.focus();
   await until(() => app.warnings.length);
   assert.match(app.warnings[0], /HTTP 404/);
+  app.status = 429;
+  await app.command('checkUpdates');
+  assert.match(app.warnings[1], /Limite de requêtes/);
   app.status = 200;
   app.corrupt = true;
   await app.command('checkUpdates');
-  assert.match(app.warnings[1], /empreinte/);
+  assert.match(app.warnings[2], /empreinte/);
   assert.equal(app.installed.length, 0);
 });

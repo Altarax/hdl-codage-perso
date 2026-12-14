@@ -6,15 +6,16 @@ Avec **Material Icon Theme**, les dossiers nommés `hdl` ont une icône turquois
 
 ## Mises à jour depuis GitHub
 
-Chaque utilisateur doit avoir accès à `Altarax/hdl-codage-perso`. Sur chaque profil VS Code, cliquer sur **Activer avec GitHub** au premier lancement et autoriser la connexion. La case de mise à jour de VS Code concerne le Marketplace. L’extension utilise directement les versions publiées sur le dépôt privé.
+Depuis la version 0.9.6, l’extension télécharge les versions stables depuis [GitHub Releases](https://github.com/Altarax/hdl-codage-perso/releases/latest) sans compte ni jeton. L’installation automatique est le réglage par défaut. Les réglages explicites de chaque profil restent actifs.
 
-Dans **Ctrl+Maj+P**, les commandes **VHDL Codage Perso** permettent de gérer cet accès.
+Pour passer d’une ancienne version qui demande encore une connexion à GitHub, télécharger le fichier `.vsix` de la dernière version, puis utiliser **Extensions → … → Installer à partir d’un VSIX**. Recharger la fenêtre.
 
-- **Configurer les mises à jour** permet de choisir l’installation automatique ou les notifications seules. La connexion GitHub de VS Code demande la portée `repo`. Pour limiter l’accès, utiliser un [jeton à permissions fines](https://github.com/settings/personal-access-tokens/new) restreint au dépôt avec **Contents → Read-only**.
-- **Vérifier les mises à jour** interroge GitHub immédiatement. En mode automatique, toute nouvelle version est installée. Cliquer sur **Recharger la fenêtre** pour l’utiliser.
-- **Retirer l’accès aux mises à jour** déconnecte l’extension et désactive la recherche sur ce profil.
+Dans **Ctrl+Maj+P**, rechercher **VHDL Codage Perso**.
 
-La vérification s’effectue au démarrage, toutes les 30 minutes et au retour dans la fenêtre si la dernière vérification date d’au moins 5 minutes. Si l’accès a expiré, relancer **Configurer les mises à jour** avec un compte autorisé.
+- **Configurer les mises à jour** permet de choisir l’installation automatique, les notifications seules ou la désactivation.
+- **Vérifier les mises à jour** interroge GitHub immédiatement, même si les vérifications périodiques sont désactivées. Cliquer sur **Recharger la fenêtre** après installation.
+
+La vérification s’effectue au démarrage, toutes les 30 minutes et au retour dans la fenêtre si la dernière vérification date d’au moins 5 minutes. Avant l’installation, l’extension vérifie la taille, l’empreinte SHA-256 et le manifeste du VSIX.
 
 ## Accéder aux vues
 
