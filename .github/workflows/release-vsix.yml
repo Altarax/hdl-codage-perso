@@ -34,20 +34,34 @@ jobs:
           version="$(jq -er '.version | select(test("^(0|[1-9][0-9]{0,8})\\.(0|[1-9][0-9]{0,8})\\.(0|[1-9][0-9]{0,8})$"))' package.json)"
           tag="v$version"
           asset="hdl-codage-perso-$version.vsix"
-          python3 - "$asset" "$version" <<'PY'
-          import json, sys, zipfile
-          with zipfile.ZipFile(sys.argv[1]) as archive:
+          update_file="vhdl-update.json"
+          python3 - "$asset" "$version" "$update_file" <<'PY'
+          import hashlib, json, pathlib, sys, zipfile
+
+          archive_path = pathlib.Path(sys.argv[1])
+          version = sys.argv[2]
+          with zipfile.ZipFile(archive_path) as archive:
               manifest = json.loads(archive.read("extension/package.json"))
-              if (manifest["publisher"], manifest["name"], manifest["version"]) != ("local-personal", "hdl-codage-perso", sys.argv[2]):
+              if (manifest["publisher"], manifest["name"], manifest["version"]) != ("local-personal", "hdl-codage-perso", version):
                   sys.exit("Le manifeste du VSIX ne correspond pas à la version à publier.")
+          with archive_path.open("rb") as stream:
+              sha256 = hashlib.file_digest(stream, "sha256").hexdigest()
+          pathlib.Path(sys.argv[3]).write_text(json.dumps({
+              "version": version,
+              "bytes": archive_path.stat().st_size,
+              "sha256": sha256
+          }, indent=2) + "\n", encoding="utf-8")
           PY
-          digest="sha256:$(sha256sum "$asset" | cut -d ' ' -f 1)"
+          digest="sha256:$(jq -r '.sha256' "$update_file")"
+          update_digest="sha256:$(sha256sum "$update_file" | cut -d ' ' -f 1)"
 
           if release="$(gh api "$api/releases/tags/$tag" 2>/dev/null)"; then
-            jq -e --arg name "$asset" --arg digest "$digest" '
-              [.assets[] | select(.name == $name and .digest == $digest and .state == "uploaded")] | length == 1
+            jq -e --arg name "$asset" --arg digest "$digest" --arg update "$update_file" --arg update_digest "$update_digest" '
+              def has_asset($expected_name; $expected_digest):
+                [.assets[] | select(.name == $expected_name and .digest == $expected_digest and .state == "uploaded")] | length == 1;
+              has_asset($name; $digest) and has_asset($update; $update_digest)
             ' <<< "$release" >/dev/null
-            echo "La Release $tag contient déjà le VSIX du commit."
+            echo "La Release $tag contient déjà le VSIX et son fichier de mise à jour."
             exit 0
           fi
 
@@ -55,5 +69,5 @@ jobs:
           newest="$(printf '%s\n' "$latest" "$tag" | sort -V | tail -n 1)"
           mark_latest=false
           if [[ "$newest" == "$tag" ]]; then mark_latest=true; fi
-          gh release create "$tag" "$asset" --repo "$GH_REPO" --target "$GITHUB_SHA" \
+          gh release create "$tag" "$asset" "$update_file" --repo "$GH_REPO" --target "$GITHUB_SHA" \
             --title "VHDL Codage Perso $version" --generate-notes --latest="$mark_latest"

@@ -6,16 +6,16 @@ Avec **Material Icon Theme**, les dossiers nommés `hdl` ont une icône turquois
 
 ## Mises à jour depuis GitHub
 
-Depuis la version 0.9.6, l’extension télécharge les versions stables depuis [GitHub Releases](https://github.com/Altarax/hdl-codage-perso/releases/latest) sans compte ni jeton. L’installation automatique est le réglage par défaut. Les réglages explicites de chaque profil restent actifs.
+L’extension télécharge les versions stables depuis [GitHub Releases](https://github.com/Altarax/hdl-codage-perso/releases/latest) sans compte ni jeton. Depuis la version 0.9.7, la vérification et le téléchargement utilisent les liens publics des releases. L’installation automatique est le réglage par défaut. Les réglages explicites de chaque profil restent actifs.
 
-Pour passer d’une ancienne version qui demande encore une connexion à GitHub, télécharger le fichier `.vsix` de la dernière version, puis utiliser **Extensions → … → Installer à partir d’un VSIX**. Recharger la fenêtre.
+Si une ancienne version demande une connexion à GitHub ou affiche une limite de requêtes, télécharger le fichier `.vsix` de la dernière version, puis utiliser **Extensions → … → Installer à partir d’un VSIX**. Recharger la fenêtre.
 
 Dans **Ctrl+Maj+P**, rechercher **VHDL Codage Perso**.
 
 - **Configurer les mises à jour** permet de choisir l’installation automatique, les notifications seules ou la désactivation.
 - **Vérifier les mises à jour** interroge GitHub immédiatement, même si les vérifications périodiques sont désactivées. Cliquer sur **Recharger la fenêtre** après installation.
 
-La vérification s’effectue au démarrage, toutes les 30 minutes et au retour dans la fenêtre si la dernière vérification date d’au moins 5 minutes. Avant l’installation, l’extension vérifie la taille, l’empreinte SHA-256 et le manifeste du VSIX.
+La vérification s’effectue au démarrage puis toutes les 30 minutes. Au retour dans la fenêtre, une vérification se lance si au moins 30 minutes se sont écoulées depuis la dernière. Avant l’installation, l’extension vérifie la taille, l’empreinte SHA-256 et le manifeste du VSIX.
 
 ## Accéder aux vues
 

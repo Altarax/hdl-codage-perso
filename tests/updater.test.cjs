@@ -10,10 +10,11 @@ const { setTimeout: delay } = require('node:timers/promises');
 // Use the exact published archive, including its manifest, for the 0.9.3 migration.
 const bytes = fs.readFileSync('archives/vsix/hdl-codage-perso-0.9.4.vsix');
 const release = {
-  tag_name: 'v0.9.4', draft: false, prerelease: false,
-  assets: [{ id: 878741957, state: 'uploaded', name: 'hdl-codage-perso-0.9.4.vsix', size: 941627,
-    digest: 'sha256:57e31810427830aab63938e0b7ec62b911f3f07899aadb8f043784b34d996bc1' }]
+  version: '0.9.4',
+  bytes: 941627,
+  sha256: '57e31810427830aab63938e0b7ec62b911f3f07899aadb8f043784b34d996bc1'
 };
+const releasePath = '/Altarax/hdl-codage-perso/releases';
 
 function host(t, mode = require('../package.json').contributes.configuration.properties['hdlCodagePerso.updates.mode'].default, account) {
   const commands = {};
@@ -59,13 +60,23 @@ function host(t, mode = require('../package.json').contributes.configuration.pro
     }
   };
   t.mock.method(https, 'get', (url, { headers }, done) => {
-    requests.push({ host: url.hostname, auth: headers.Authorization });
-    const api = url.hostname === 'api.github.com';
-    const asset = url.pathname.endsWith('/assets/878741957');
-    const body = api ? Buffer.from(JSON.stringify(release)) : env.corrupt ? Buffer.alloc(bytes.length) : bytes;
+    requests.push({ host: url.hostname, path: url.pathname, auth: headers.Authorization });
+    const latest = url.pathname === releasePath + '/latest/download/vhdl-update.json';
+    const metadata = url.pathname.endsWith('/vhdl-update.json');
+    let statusCode = 200;
+    const responseHeaders = {};
+    if (latest) {
+      statusCode = env.status === 200 ? 302 : env.status;
+      responseHeaders.location = env.redirect || releasePath + '/download/v0.9.4/vhdl-update.json';
+      responseHeaders['retry-after'] = '120';
+    } else if (url.hostname === 'github.com') {
+      statusCode = 302;
+      responseHeaders.location = 'https://release-assets.githubusercontent.com' + url.pathname;
+    }
+    const body = metadata ? Buffer.from(JSON.stringify(env.metadata || release)) : env.corrupt ? Buffer.alloc(bytes.length) : bytes;
     const stream = Readable.from([body]);
-    stream.statusCode = asset ? 302 : env.status;
-    stream.headers = asset ? { location: 'https://release-assets.githubusercontent.com/download' } : {};
+    stream.statusCode = statusCode;
+    stream.headers = responseHeaders;
     done(stream);
     return new EventEmitter();
   });
@@ -93,10 +104,11 @@ test('public releases install by default with no credentials, including redirect
   assert.equal(app.mode, 'automatique');
   assert.equal(app.installed.length, 1);
   assert.equal(fs.existsSync(app.installed[0]), false);
-  assert.deepEqual(app.requests.map(r => r.auth), [undefined, undefined, undefined]);
-  assert.equal(app.requests[2].host, 'release-assets.githubusercontent.com');
+  assert.deepEqual(app.requests.map(r => r.host), ['github.com', 'github.com', 'release-assets.githubusercontent.com', 'github.com', 'release-assets.githubusercontent.com']);
+  assert.ok(app.requests.every(r => r.auth === undefined));
+  assert.equal(app.requests[3].path, releasePath + '/download/v0.9.4/hdl-codage-perso-0.9.4.vsix');
   app.focus();
-  assert.equal(app.requests.length, 3);
+  assert.equal(app.requests.length, 5);
   await app.command('checkUpdates');
   assert.match(app.messages.at(-1).text, /0\.9\.4 est à jour.*automatique/);
   assert.equal(app.installed.length, 1);
@@ -132,7 +144,7 @@ test('disabled mode allows a manual check but never installs on its own', async 
   assert.equal(app.requests.length, 0);
   await app.command('checkUpdates');
   assert.ok(app.messages[0].choices.includes('Installer'));
-  assert.equal(app.requests.length, 1);
+  assert.equal(app.requests.length, 3);
   assert.equal(app.installed.length, 0);
 });
 
@@ -151,12 +163,36 @@ test('access and integrity failures are visible and never install an invalid VSI
   app.focus();
   await until(() => app.warnings.length);
   assert.match(app.warnings[0], /HTTP 404/);
-  app.status = 429;
-  await app.command('checkUpdates');
-  assert.match(app.warnings[1], /Limite de requêtes/);
   app.status = 200;
+  app.metadata = { ...release, sha256: 'invalid' };
+  await app.command('checkUpdates');
+  assert.match(app.warnings[1], /fichier de mise à jour est invalide/);
+  app.metadata = undefined;
   app.corrupt = true;
   await app.command('checkUpdates');
   assert.match(app.warnings[2], /empreinte/);
   assert.equal(app.installed.length, 0);
+});
+
+test('a public download limit suspends requests until Retry-After expires', async t => {
+  let now = Date.now();
+  t.mock.method(Date, 'now', () => now);
+  const app = host(t);
+  app.status = 429;
+  await app.command('checkUpdates');
+  assert.match(app.warnings[0], /limite temporairement les téléchargements/);
+  await app.command('checkUpdates');
+  assert.equal(app.requests.length, 1);
+  now += 121_000;
+  app.status = 200;
+  await app.command('checkUpdates');
+  assert.equal(app.installed.length, 1);
+});
+
+test('the updater refuses a redirect outside this repository and GitHub release assets', async t => {
+  const app = host(t);
+  app.redirect = 'https://github.com/another/repo/releases/download/v0.9.4/vhdl-update.json';
+  await app.command('checkUpdates');
+  assert.equal(app.requests.length, 1);
+  assert.match(app.warnings[0], /adresse de téléchargement inattendue/);
 });

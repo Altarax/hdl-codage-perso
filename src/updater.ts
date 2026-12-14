@@ -2,9 +2,10 @@ import * as vscode from 'vscode';
 import { mkdtemp, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { downloadUpdate, fetchUpdate, releasesPage, ReleaseUpdate } from './updateRelease';
+import { downloadUpdate, fetchUpdate, releasesPage, ReleaseUpdate, UpdateRateLimitError } from './updateRelease';
 
 type UpdateMode = 'notification' | 'automatique' | 'désactivé';
+const checkInterval = 30 * 60_000;
 const mode = () => vscode.workspace.getConfiguration('hdlCodagePerso').get<UpdateMode>('updates.mode', 'automatique');
 const setup = 'hdlCodagePerso.configureUpdates';
 const choices = [
@@ -29,7 +30,21 @@ export function registerUpdater(context: vscode.ExtensionContext): void {
   let disposed = false;
   let lastCheck = 0;
   let lastError = '';
+  let downloadLimit: UpdateRateLimitError | undefined;
   let revision = 0;
+  let backgroundTimer: ReturnType<typeof setTimeout> | undefined;
+
+  const scheduleBackground = (delay = checkInterval) => {
+    if (disposed || context.extensionMode !== vscode.ExtensionMode.Production) return;
+    clearTimeout(backgroundTimer);
+    backgroundTimer = setTimeout(() => { void check('background'); }, delay);
+  };
+
+  const showDownloadLimit = (error: UpdateRateLimitError) => {
+    void vscode.window.showWarningMessage(error.message, 'Voir les versions').then(choice => {
+      if (choice) void vscode.env.openExternal(vscode.Uri.parse(releasesPage));
+    });
+  };
 
   void clearLegacyAccess(context).catch(() => {
     void vscode.window.showWarningMessage('VHDL Codage Perso n’a pas pu effacer les anciens réglages d’accès. Nouvelle tentative au prochain démarrage.');
@@ -77,6 +92,11 @@ export function registerUpdater(context: vscode.ExtensionContext): void {
     const manual = action !== 'background';
     const selected = mode();
     if (disposed || (!manual && selected === 'désactivé')) return;
+    if (downloadLimit && Date.now() < downloadLimit.retryAt) {
+      if (manual) showDownloadLimit(downloadLimit);
+      else scheduleBackground();
+      return;
+    }
     if (busy) {
       if (manual) void vscode.window.showInformationMessage('Une vérification des mises à jour est déjà en cours.');
       return;
@@ -109,6 +129,11 @@ export function registerUpdater(context: vscode.ExtensionContext): void {
       }
       lastError = '';
     } catch (error) {
+      if (error instanceof UpdateRateLimitError) {
+        downloadLimit = error;
+        if (manual && current()) showDownloadLimit(error);
+        return;
+      }
       if (!current()) return;
       const detail = error instanceof Error ? error.message : 'Erreur inconnue.';
       if (!manual && lastError === detail) return;
@@ -118,6 +143,7 @@ export function registerUpdater(context: vscode.ExtensionContext): void {
       });
     } finally {
       busy = false;
+      scheduleBackground();
     }
   };
 
@@ -135,17 +161,17 @@ export function registerUpdater(context: vscode.ExtensionContext): void {
       revision++;
       announced = '';
       lastCheck = 0;
+      scheduleBackground(5_000);
     })
   );
   if (context.extensionMode === vscode.ExtensionMode.Production) {
     const background = () => {
-      if (!lastCheck || Date.now() - lastCheck >= 5 * 60_000) void check('background');
+      if (!lastCheck || Date.now() - lastCheck >= checkInterval) void check('background');
     };
-    const initial = setTimeout(background, 5_000);
-    const periodic = setInterval(background, 30 * 60_000);
+    scheduleBackground(5_000);
     context.subscriptions.push(
       vscode.window.onDidChangeWindowState(state => { if (state.focused) background(); }),
-      { dispose: () => { disposed = true; clearTimeout(initial); clearInterval(periodic); } }
+      { dispose: () => { disposed = true; clearTimeout(backgroundTimer); } }
     );
   }
 }
