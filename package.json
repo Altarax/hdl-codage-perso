@@ -2,7 +2,7 @@
   "name": "hdl-codage-perso",
   "displayName": "VHDL Codage Perso",
   "description": "Explorateur VHDL : connexions des signaux, FSM, hiérarchie et ports dans des vues sélectionnables.",
-  "version": "0.9.3",
+  "version": "0.9.4",
   "icon": "media/extension-icon.png",
   "publisher": "local-personal",
   "license": "UNLICENSED",
@@ -49,6 +49,10 @@
     ],
     "commands": [
       {
+        "command": "hdlCodagePerso.formatVhdl",
+        "title": "VHDL Codage Perso: Aligner le fichier VHDL"
+      },
+      {
         "command": "hdlCodagePerso.lintActiveFile",
         "title": "VHDL Codage Perso: Vérifier le fichier actif"
       },
@@ -89,6 +93,11 @@
     ],
     "keybindings": [
       {
+        "command": "hdlCodagePerso.formatVhdl",
+        "key": "ctrl+alt+f",
+        "when": "editorTextFocus && !editorReadonly && (editorLangId == vhdl || resourceExtname =~ /\\.(vhd|vhdl)$/i)"
+      },
+      {
         "command": "hdlCodagePerso.traceSignal",
         "key": "ctrl+alt+v",
         "when": "editorTextFocus && (editorLangId == vhdl || resourceExtname =~ /\\.(vhd|vhdl)$/i)"
@@ -118,6 +127,26 @@
     "configuration": {
       "title": "VHDL Codage Perso",
       "properties": {
+        "hdlCodagePerso.format.alignComments": {
+          "type": "boolean",
+          "default": true,
+          "description": "Aligne les commentaires en fin de ligne par bloc."
+        },
+        "hdlCodagePerso.format.alignDeclarations": {
+          "type": "boolean",
+          "default": true,
+          "description": "Aligne les deux-points des déclarations d’objets VHDL."
+        },
+        "hdlCodagePerso.format.alignPorts": {
+          "type": "boolean",
+          "default": true,
+          "description": "Aligne les ports, les génériques et leurs raccordements dans les clauses map."
+        },
+        "hdlCodagePerso.checkUndeclaredSignals": {
+          "type": "boolean",
+          "default": true,
+          "description": "Souligne les références à des objets non déclarés lorsque la portée est résolue."
+        },
         "hdlCodagePerso.updates.mode": {
           "type": "string",
           "enum": ["notification", "automatique", "désactivé"],

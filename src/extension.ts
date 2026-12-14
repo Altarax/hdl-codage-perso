@@ -4,6 +4,8 @@ import { buildDashboard, designUnits, packageConstants, parseArchitectures, Pack
 import { lintDocument } from './linter';
 import { VhdlExplorer } from './explorer';
 import { registerUpdater } from './updater';
+import { formatVhdl } from './formatter';
+import { registerReferenceDiagnostics } from './referenceDiagnostics';
 
 interface DocumentSnapshot {
   version: number;
@@ -105,6 +107,21 @@ function languageSelector(): vscode.DocumentSelector {
   return [{ language: 'vhdl' }, { pattern: '**/*.{[vV][hH][dD],[vV][hH][dD][lL]}' }];
 }
 
+function formattingEdits(document: vscode.TextDocument, tabSize: number): vscode.TextEdit[] {
+  if (!languageForDocument(document)) return [];
+  const config = vscode.workspace.getConfiguration('hdlCodagePerso.format', document.uri);
+  const aligned = formatVhdl(document.getText(), {
+    comments: config.get('alignComments', true),
+    declarations: config.get('alignDeclarations', true),
+    ports: config.get('alignPorts', true),
+    tabSize
+  });
+  return aligned.flatMap((line, index) => {
+    const original = document.lineAt(index);
+    return original.text === line ? [] : [vscode.TextEdit.replace(original.range, line)];
+  });
+}
+
 function declarationLocations(document: vscode.TextDocument, name: string): vscode.Location[] {
   const normalized = name.toLowerCase();
   return snapshot(document).declarations.filter(declaration => declaration.name.toLowerCase() === normalized)
@@ -128,6 +145,14 @@ export function activate(context: vscode.ExtensionContext): void {
   const selector = languageSelector();
   const explorer = new VhdlExplorer(context);
   context.subscriptions.push(explorer);
+  registerReferenceDiagnostics(context, uri => explorer.sharedPackageFiles(uri));
+  context.subscriptions.push(vscode.languages.registerDocumentFormattingEditProvider(selector, {
+    provideDocumentFormattingEdits: (document, options) => formattingEdits(document, options.tabSize)
+  }));
+  context.subscriptions.push(vscode.commands.registerTextEditorCommand('hdlCodagePerso.formatVhdl', (editor, edit) => {
+    const tabSize = typeof editor.options.tabSize === 'number' ? editor.options.tabSize : 4;
+    for (const change of formattingEdits(editor.document, tabSize)) edit.replace(change.range, change.newText);
+  }));
 
   const unusedFileDecorations = new UnusedFileDecorationProvider();
   context.subscriptions.push(

@@ -1,7 +1,7 @@
 /** Preserve UTF-16 offsets while hiding comments and, optionally, literal strings. */
-export function maskVhdl(source: string, strings = true): string {
+export function maskVhdl(source: string, strings = true, onLineComment?: (offset: number) => void): string {
   const chars = source.split('');
-  let mode: 'code' | 'line' | 'block' | 'string' = 'code';
+  let mode: 'code' | 'line' | 'block' | 'string' | 'extended' = 'code';
   for (let i = 0; i < source.length; i++) {
     const c = source[i];
     const next = source[i + 1];
@@ -18,13 +18,24 @@ export function maskVhdl(source: string, strings = true): string {
         if (next === '"') { if (strings) chars[i + 1] = ' '; i++; }
         else mode = 'code';
       }
+    } else if (mode === 'extended') {
+      if (strings) blank();
+      if (c === '\r' || c === '\n') mode = 'code';
+      else if (c === '\\') {
+        if (next === '\\') { if (strings) chars[i + 1] = ' '; i++; }
+        else mode = 'code';
+      }
     } else if (c === '-' && next === '-') {
+      onLineComment?.(i);
       chars[i] = chars[++i] = ' '; mode = 'line';
     } else if (c === '/' && next === '*') {
       chars[i] = chars[++i] = ' '; mode = 'block';
     } else if (c === '"') {
       if (strings) chars[i] = ' ';
       mode = 'string';
+    } else if (c === '\\') {
+      if (strings) chars[i] = ' ';
+      mode = 'extended';
     } else if (c === "'" && source[i + 2] === "'" && !(next === '(' && /[\w)]/.test(source[i - 1] ?? ''))) {
       // A character literal; attributes such as state'event remain visible.
       if (strings) chars[i] = chars[i + 1] = chars[i + 2] = ' ';
@@ -32,6 +43,18 @@ export function maskVhdl(source: string, strings = true): string {
     }
   }
   return chars.join('');
+}
+
+export function interfaceClauses(clean: string): Array<{ kind: 'port' | 'generic' | 'map'; open: number; close: number }> {
+  const clauses: Array<{ kind: 'port' | 'generic' | 'map'; open: number; close: number }> = [];
+  for (const match of clean.matchAll(/\b(port|generic)\s*(?:(map)\s*)?\(/gi)) {
+    const open = match.index! + match[0].length - 1;
+    const close = matchingParen(clean, open);
+    if (close < 0) continue;
+    const kind = match[2] ? 'map' : match[1].toLowerCase() as 'port' | 'generic';
+    clauses.push({ kind, open, close });
+  }
+  return clauses;
 }
 
 export function matchingParen(text: string, open: number): number {
