@@ -10,8 +10,8 @@ Explore les connexions, les machines d’état (FSM), la hiérarchie et les sign
 
 ## Mises à jour
 
-Dans la palette de commandes, lance **VHDL Codage Perso: Configurer les mises à jour**, puis **Se connecter à GitHub** avec un compte qui a accès au dépôt privé. Chaque personne utilise son propre compte. Tu peux aussi choisir un [jeton GitHub à permissions fines](https://github.com/settings/personal-access-tokens/new), limité à `Altarax/hdl-codage-perso` avec **Contents → Read-only**.
+Au premier démarrage, clique sur **Activer avec GitHub** et autorise ton compte à accéder au dépôt privé. Chaque utilisateur le fait sur son poste. La case de mise à jour de VS Code ne configure pas GitHub.
 
-L’extension te prévient quand une version est disponible. Choisis **Activer l’installation automatique** après la connexion pour installer les versions suivantes automatiquement.
+Pour retrouver ce choix, ouvre **Ctrl+Maj+P → VHDL Codage Perso: Configurer les mises à jour**. La commande **Vérifier les mises à jour** contrôle l’accès et indique le mode actif si tu es à jour.
 
 [Guide complet](https://github.com/Altarax/hdl-codage-perso/blob/main/docs/guide.md)

@@ -4,6 +4,18 @@ Extension personnelle VS Code pour explorer le fichier VHDL actif (`.vhd` / `.vh
 
 Avec **Material Icon Theme**, les dossiers nommés `hdl` ont une icône turquoise ornée d’un petit robot. L’icône fonctionne aussi pour un dossier `hdl` ouvert à la racine. Si tu as déjà personnalisé `material-icon-theme.folders.customClones`, ajoute l’entrée `vhdl-codage-perso-hdl` du bloc `configurationDefaults` de `package.json` à ta liste.
 
+## Mises à jour depuis GitHub
+
+Chaque utilisateur doit avoir accès à `Altarax/hdl-codage-perso`. Sur chaque profil VS Code, cliquer sur **Activer avec GitHub** au premier lancement et autoriser la connexion. La case de mise à jour de VS Code concerne le Marketplace. L’extension utilise directement les versions publiées sur le dépôt privé.
+
+Dans **Ctrl+Maj+P**, les commandes **VHDL Codage Perso** permettent de gérer cet accès.
+
+- **Configurer les mises à jour** permet de choisir l’installation automatique ou les notifications seules. La connexion GitHub de VS Code demande la portée `repo`. Pour limiter l’accès, utiliser un [jeton à permissions fines](https://github.com/settings/personal-access-tokens/new) restreint au dépôt avec **Contents → Read-only**.
+- **Vérifier les mises à jour** interroge GitHub immédiatement. En mode automatique, toute nouvelle version est installée. Cliquer sur **Recharger la fenêtre** pour l’utiliser.
+- **Retirer l’accès aux mises à jour** déconnecte l’extension et désactive la recherche sur ce profil.
+
+La vérification s’effectue au démarrage, toutes les 30 minutes et au retour dans la fenêtre si la dernière vérification date d’au moins 5 minutes. Si l’accès a expiré, relancer **Configurer les mises à jour** avec un compte autorisé.
+
 ## Accéder aux vues
 
 1. Ouvrir un fichier VHDL dans VS Code. L’extension fournit la coloration de l’éditeur pour les fichiers VHDL, avec les couleurs du thème actif.
